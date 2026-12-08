@@ -1,0 +1,42 @@
+# Ignore everything in ~/.config/herdr-app by default
+# (Herdr manages shipped files, sockets, telemetry, and runtime state here)
+*
+
+# Personal top-level config
+!.gitignore
+!AGENTS.local.md
+!keys.json
+!settings.json
+!programs.json
+
+# Personal layouts (excludes shipped main/terminals/win98 & layouts/.state/)
+!layouts/
+layouts/*
+!layouts/gruvbox-cockpit.json
+!layouts/gruvbox-cockpit.svg
+!layouts/gruvbox-code.json
+!layouts/gruvbox-code.svg
+
+# Personal themes (excludes shipped atom-one-dark/win98)
+!themes/
+themes/*
+!themes/gruvbox-dark-hard.json
+!themes/gruvbox-obsidian.json
+
+# Personal mods (excludes Herdr shipped mods)
+!mods/
+mods/*
+!mods/cockpit/
+!mods/cockpit/**
+!mods/gb/
+!mods/gb/**
+!mods/all-agents/
+!mods/all-agents/**
+
+# Generated & transient files inside personal mods
+**/gpui-kit.d.ts
+**/jsconfig.json
+**/.DS_Store
+*.error
+*.reset-*
+*.old-*

@@ -1,0 +1,186 @@
+{
+  "id": "root",
+  "type": "column",
+  "title": "Gruvbox Cockpit",
+  "preview": "layouts/gruvbox-cockpit.svg",
+  "theme": "gruvbox-obsidian",
+  "font": "JetBrains Mono",
+  "font_size": 13.5,
+  "ui_font": "Geist",
+  "titlebar": "none",
+  "traffic_lights": [14, 15],
+  "background": "chrome",
+  "terminal_padding": [8, 14],
+  "resizable": false,
+  "options": {
+    "pane_gaps": {
+      "kind": "choice",
+      "label": "Pane gaps",
+      "description": "Rounded gaps between split terminal panes.",
+      "default": "off",
+      "choices": [
+        { "value": "off", "label": "Off" },
+        { "value": "6", "label": "6 px" },
+        { "value": "10", "label": "10 px" }
+      ],
+      "set": {
+        "6": {
+          "workspace": {
+            "background": "chrome",
+            "corners": null
+          },
+          "main": {
+            "background": "chrome",
+            "content": {
+              "pane": {
+                "gap": 6,
+                "border": { "width": 1, "color": "border" },
+                "corners": { "radii": [10, 10, 10, 10], "outside": "chrome" }
+              }
+            }
+          }
+        },
+        "10": {
+          "workspace": {
+            "background": "chrome",
+            "corners": null
+          },
+          "main": {
+            "background": "chrome",
+            "content": {
+              "pane": {
+                "gap": 10,
+                "border": { "width": 1, "color": "border" },
+                "corners": { "radii": [10, 10, 10, 10], "outside": "chrome" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "agent_grouping": {
+      "kind": "choice",
+      "label": "Agent grouping",
+      "description": "Default grouping in the All Agents sidebar.",
+      "default": "urgency",
+      "choices": [
+        { "value": "urgency", "label": "By urgency" },
+        { "value": "space", "label": "By space" }
+      ]
+    },
+    "compact_cards": {
+      "kind": "switch",
+      "label": "Compact agent cards",
+      "description": "Use tighter padding in the All Agents list.",
+      "default": false
+    },
+    "show_statusbar": {
+      "kind": "switch",
+      "label": "Telemetry status bar",
+      "description": "Show the bottom Gruvbox telemetry strip.",
+      "default": true,
+      "set": {
+        "off": {
+          "statusbar": { "hidden": true }
+        }
+      }
+    }
+  },
+  "children": [
+    {
+      "id": "topbar",
+      "type": "block",
+      "size": { "px": 44 },
+      "window_drag": true,
+      "content": { "mod": "cockpit", "props": { "part": "topbar" } }
+    },
+    {
+      "id": "body",
+      "type": "row",
+      "padding": [0, 8],
+      "gap": 8,
+      "divider": { "width": 1, "color": "#00000000", "hover": "accent", "active": "accent" },
+      "children": [
+        {
+          "id": "sidebar",
+          "type": "column",
+          "size": { "px": 288 },
+          "min": 62,
+          "max": 460,
+          "resizable": false,
+          "background": "background",
+          "corners": { "radii": [10, 10, 10, 10], "outside": "chrome" },
+          "children": [
+            {
+              "id": "agents-panel",
+              "type": "block",
+              "content": { "mod": "cockpit", "props": { "part": "agents" } }
+            }
+          ]
+        },
+        {
+          "id": "workspace",
+          "type": "row",
+          "size": { "weight": 3 },
+          "min": 320,
+          "resizable": false,
+          "background": "background",
+          "corners": { "radii": [10, 10, 10, 10], "outside": "chrome" },
+          "children": [
+            {
+              "id": "main",
+              "type": "block",
+              "background": "border",
+              "content": {
+                "tab": "active",
+                "pane": {
+                  "gap": 1,
+                  "background": "background",
+                  "border": { "width": 1, "color": "background" },
+                  "focus": { "width": 1, "color": "accent" },
+                  "focus_lone": false,
+                  "veil": 0.14,
+                  "lone": true,
+                  "header": {
+                    "content": { "mod": "cockpit", "props": { "part": "pane" } },
+                    "program_background": true,
+                    "height": 32
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "inspector",
+          "type": "column",
+          "size": { "px": 420 },
+          "min": 280,
+          "max": 960,
+          "resizable": false,
+          "background": "background",
+          "corners": { "radii": [10, 10, 10, 10], "outside": "chrome" },
+          "children": [
+            {
+              "id": "inspector-panel",
+              "type": "block",
+              "content": { "mod": "cockpit", "props": { "part": "inspector" } }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bottom-gap",
+      "type": "row",
+      "size": { "px": 6 },
+      "children": []
+    },
+    {
+      "id": "statusbar",
+      "type": "block",
+      "size": { "px": 26 },
+      "content": { "mod": "cockpit", "props": { "part": "status" } }
+    }
+  ]
+}

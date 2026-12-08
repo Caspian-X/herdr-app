@@ -1,0 +1,74 @@
+# Local setup notes
+
+## Gruvbox Code layout (`layouts/gruvbox-code.json`)
+
+The person's main layout: a VS Code-style workbench in Gruvbox Dark Hard
+(`themes/gruvbox-dark-hard.json`). Herdr spaces = projects (folders).
+
+- Title bar: project tabs (spaces) + Open Folder (`pickFolder` → `space.new {folder}`).
+- Activity bar → sidebar stack `sidebar` with children `scm` | `explorer` (gb part `explorer`) | `agents` (column:
+  `chats` = gb part `chats` (heading "SPACE CHATS"), only the active project's tabs with an agent (plain terminal tabs excluded), named by `chatName()` ("OC | Fix login" → "Fix login"), on top;
+  `agents-list` = `mods/all-agents` (clone of shipped `agents`, heading renamed "All Agents"; Herdr never updates it) below; 50/50 weights).
+- View rules (activity.js `applyView`, run when the active sidebar view changes):
+  Agents → hide `editor`, show `terminal-panel` (full height); Source Control / Explorer → show `editor`, hide `terminal-panel`.
+  ⌃` still toggles the panel by hand. `editor`/`terminal-panel` use weight sizes (2/1) so either one fills the column alone;
+  a px-sized panel leaves dead space when its sibling hides.
+- Explorer opens files in the main editor: `gb.open` with `group: "file"` → read-only `EditorState` tab in diff.js
+  (EditorState must be created in a spawn/handler, never in render). File tabs reload only when their own git mark changes.
+- Editor tabs belong to the active project root: the repo root, else the space folder (non-git projects too).
+- Gotcha: after a hot reload the old copy's `nextCommand()` loop still handles ONE more command, so keyboard
+  commands must be idempotent (`show`, not `toggle`), or they run twice.
+- Center column `main-col`: `editor` (diff editor) over `terminal-panel` (header + `{tab: "active"}` block).
+- Status bar: branch, sync, changes, agents, folder.
+
+All custom UI is ONE mod, `mods/gb/`, dispatching on `props.part`
+(`titlebar`, `activity`, `scm`, `diff`, `panel`, `status`, `confirm`).
+Reason: mods cannot import files from other mod folders
+(`herdr-app check` fails with "resolves outside the application directory").
+
+- Shared state contract: `gb.repo` (published by scm: root, on, branch, upstream, ahead/behind, sig, count),
+  `gb.open` (scm → diff: {root,on,path,group,letter,untracked,pin,at}), `gb.tick` (bump after git ops),
+  `gb.busy` (one git op at a time; status bar shows it).
+- Git ops live in `mods/gb/git.js` (`op()` notifies on failure and bumps `gb.tick`).
+- Diff: `git diff [--cached] -U100000` parsed into side-by-side/inline rows, hard-wrapped by
+  measured width, word highlights via common prefix/suffix, unchanged runs folded (CTX=3).
+  Virtual list rows can't take handlers: fold clicks go through `on_item_click`.
+- `herdr-app check mods/gb` only renders the fallback (no props). To check a part, copy the
+  folder to a temp dir and hard-code `PARTS["<part>"]` in main.js, then check that copy.
+- Keys in `keys.json` section `layout:gruvbox-code` (⇧⌘G/E/A views, ⌃` / ⌘J terminal,
+  ⌘O open folder, ⌥F5 / ⇧⌥F5 next/prev change, ⌥⌘S diff mode). keys.json is now user-owned:
+  new Herdr default shortcuts must be added by hand.
+
+## Gruvbox Cockpit layout (`layouts/gruvbox-cockpit.json`)
+
+Agent-first cockpit in Gruvbox Dark Hard (`themes/gruvbox-obsidian.json`, `#141617` obsidian chrome
+framing `#1d2021` rounded sheets).
+
+- Single mod `mods/cockpit/` dispatching on `props.part` (`topbar`, `agents`, `inspector`, `pane`,
+  `status`, `newmenu`, `agentmenu`, `confirm`, `repomenu`).
+- `topbar.js` drives the single read-only git + per-request snapshot tracker (`tracker.js`, `git.js`),
+  publishing `cockpit.rev` when repo/request deltas change, and updates window title + macOS Dock badge.
+- Supports single git repos, depth-1 multi-repo workspaces (e.g. `services-team`), non-git folders,
+  AND outside-repo system edits (`fswatch.js`: read-only OpenCode `opencode.db` `session_part` patch reader +
+  shallow folder snapshots + `terminalRows` fallback for all agents). Outside-repo edits merge into request
+  deltas and appear under `OUTSIDE REPO` in Working Tree with an `EXT` badge.
+- Multi-repo workspaces expose a clickable `<N repos ▾>` / `<repoName ▾>` header pill (`repomenu` popup)
+  that scopes Requests, Working Tree, and Commits to a single child repo or all repos (`cockpit.repoFilter`).
+- Inspector file lists use the `relative` + `absolute inset_0 overflow_y_scroll()` + `Scrollbar.vertical`
+  pattern with a draggable resize handle (`cockpit.inspector.fileListHeight` in `localStorage`).
+  Gotcha: in `kind: "popup"` overlays, give the root explicit `.w(W).h(H)` (a `size_full()` root with
+  only `absolute` children collapses to 0px height), and open positioned popups from `on_mouse_down("left")`
+  (`ClickEvent` has no `.position`, only `MouseButtonEvent` does).
+- Per-request tracking: keeps a warm read-only baseline at rest, snapshots on transition to `working`,
+  live-diffs files & commits during the run, seals completed requests into per-agent history (preserving
+  changed requests ahead of empty ones), and consolidates 0-change requests behind a `+N unchanged` toggle pill.
+- Agent cards place the vertical colored status bar just outside the left card border; pane header actions
+  stay mounted (dimmed at rest, full opacity on hover) so the inline changes pill never shifts on hover.
+- Keys in `keys.json` section `layout:gruvbox-cockpit` (⌘I inspector, ⌘B sidebar, ⌘O open folder,
+  ⇧⌘R/G/H Request/Tree/Commits views, ⇧⌘K manual baseline snapshot, ⇧⌘E wide/standard inspector).
+
+## Config Git Repo
+
+`~/.config/herdr-app` is a git repo using an allowlist `.gitignore` (`*` + explicit `!` entries for
+personal config, `layouts/gruvbox-*`, `themes/gruvbox-*`, and `mods/{cockpit,gb,all-agents}`).
+When adding new personal layouts, themes, or mods, add their `!` allowlist line to `.gitignore`.

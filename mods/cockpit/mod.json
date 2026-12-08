@@ -1,0 +1,42 @@
+{
+  "place": "none",
+  "palette": [
+    {
+      "title": "Cockpit: Toggle Changes Inspector",
+      "command": "layout.toggle",
+      "args": { "id": "inspector" },
+      "group": "Cockpit",
+      "words": "diff changes request inspector"
+    },
+    {
+      "title": "Cockpit: Capture Request Baseline Snapshot",
+      "command": "cockpit.snapshot",
+      "group": "Cockpit",
+      "words": "snapshot baseline checkpoint diff"
+    },
+    {
+      "title": "Cockpit: Show Request Changes",
+      "command": "cockpit.view-request",
+      "group": "Cockpit",
+      "words": "request diff changes"
+    },
+    {
+      "title": "Cockpit: Show Working Tree Changes",
+      "command": "cockpit.view-tree",
+      "group": "Cockpit",
+      "words": "git status working tree diff"
+    },
+    {
+      "title": "Cockpit: Show Commit History",
+      "command": "cockpit.view-commits",
+      "group": "Cockpit",
+      "words": "git log commits history"
+    },
+    {
+      "title": "Cockpit: Open Folder",
+      "command": "cockpit.open-folder",
+      "group": "Cockpit",
+      "words": "space project folder"
+    }
+  ]
+}

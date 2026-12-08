@@ -1,0 +1,47 @@
+// Gruvbox Cockpit: unified mod dispatching on props.part
+// (topbar, agents, inspector, pane, status, newmenu, agentmenu, confirm).
+import { View, div } from "gpui-kit";
+import { props, nextCommand, checking } from "herdr";
+import { Topbar } from "./topbar.js";
+import { AgentsPanel } from "./agents.js";
+import { Inspector } from "./inspector.js";
+import { PaneHeader } from "./pane.js";
+import { StatusBar } from "./status.js";
+import { NewMenu, AgentMenu, ConfirmDialog, RepoMenu } from "./overlays.js";
+
+const PARTS = {
+  topbar: Topbar,
+  agents: AgentsPanel,
+  inspector: Inspector,
+  pane: PaneHeader,
+  status: StatusBar,
+  newmenu: NewMenu,
+  agentmenu: AgentMenu,
+  confirm: ConfirmDialog,
+  repomenu: RepoMenu,
+};
+
+export default class GruvboxCockpit extends View {
+  init(p, cx) {
+    const key = (p ?? props())?.part;
+    const Part = PARTS[key];
+    this.part = Part ? new Part() : null;
+    this.part?.init?.(p, cx);
+    if (checking() || !this.part?.command) return;
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const c = await nextCommand();
+        this.part.command(c, cx);
+        cx.notify();
+      }
+    });
+  }
+
+  render(cx) {
+    return this.part ? this.part.render(cx) : div().child(`cockpit: unknown part ${props()?.part ?? "(none)"}`);
+  }
+
+  async close(cx) {
+    await this.part?.close?.(cx);
+  }
+}
