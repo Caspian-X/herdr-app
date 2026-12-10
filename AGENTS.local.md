@@ -59,9 +59,22 @@ framing `#1d2021` rounded sheets).
   Gotcha: in `kind: "popup"` overlays, give the root explicit `.w(W).h(H)` (a `size_full()` root with
   only `absolute` children collapses to 0px height), and open positioned popups from `on_mouse_down("left")`
   (`ClickEvent` has no `.position`, only `MouseButtonEvent` does).
-- Per-request tracking: keeps a warm read-only baseline at rest, snapshots on transition to `working`,
-  live-diffs files & commits during the run, seals completed requests into per-agent history (preserving
-  changed requests ahead of empty ones), and consolidates 0-change requests behind a `+N unchanged` toggle pill.
+- Per-request tracking: keeps a warm read-only baseline at rest (including dirty-file content drift checks
+  via `git.js` `baselineHasFileDrift`), triggers immediate tracker ticks from `topbar.js` on agent `working`
+  transitions, captures a fresh baseline when caught within 2s of prompt start (excluding pre-prompt manual
+  edits from the next request snapshot), live-diffs files & commits during the run, seals completed requests
+  into per-agent history (preserving changed requests ahead of empty ones), always keeps & auto-selects the
+  latest request (even with 0 changes, auto-jumping when a new request starts), and folds only older 0-change
+  requests behind a `+N unchanged` toggle pill.
+- Diff viewer (`inspector.js` + `syntax.js`): lightweight pure-JS Gruvbox syntax highlighter cached per
+  `diffModel` and composited with word-level diff highlights; file rows prioritize full single-line filenames
+  (`flex_initial().min_w(0).truncate()`) over directory paths.
+- `+` quick-launch menu (`overlays.js` `NewMenu`): `WORKSPACE` above `LAUNCH AGENT`, pre-populated from
+  `shared("new-menu.agents")` cache so the dropdown does not jump while refreshing `knownAgents()`.
+- Shell gotcha: Kiro CLI shell hooks in `~/.zprofile` and `~/.zshrc` are disabled (`kiro-cli-term` renamed
+  shells to `zsh (kiro-cli-term)` and dropped `-c` positional args so agent launches like `pi` fell back to
+  a plain shell); `~/.zprofile` explicitly adds `~/.local/bin` to `PATH` so `pi`, `hermes`, `herdr-app`, and
+  `hc` resolve.
 - Agent cards place the vertical colored status bar just outside the left card border; pane header actions
   stay mounted (dimmed at rest, full opacity on hover) so the inline changes pill never shifts on hover.
 - Keys in `keys.json` section `layout:gruvbox-cockpit` (⌘I inspector, ⌘B sidebar, ⌘O open folder,

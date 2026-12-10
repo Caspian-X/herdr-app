@@ -38,18 +38,24 @@ function menuRow(id, iconEl, label, rightText, onClick, t, { danger = false } = 
 }
 
 // --- 1. Quick-Launch Menu (+ button in topbar) ---
+const KNOWN_AGENTS_KEY = "new-menu.agents";
+
 export class NewMenu {
   init(_p, cx) {
-    this.agents = [];
-    this.loading = true;
-    if (checking()) return;
     const sp = spaces().find((s) => s.active);
+    const machine = sp?.machine ?? null;
+    const where = machine ?? "";
+    const cached = shared(KNOWN_AGENTS_KEY)?.[where] ?? [];
+    this.agents = cached.filter((a) => a.installed).slice(0, 6);
+    this.loading = this.agents.length === 0;
+    if (checking()) return;
     cx.spawn(async (cx) => {
       try {
-        const list = await knownAgents({ on: sp?.machine ?? null });
+        const list = await knownAgents({ on: machine });
+        setShared(KNOWN_AGENTS_KEY, { ...(shared(KNOWN_AGENTS_KEY) ?? {}), [where]: list });
         this.agents = list.filter((a) => a.installed).slice(0, 6);
       } catch {
-        this.agents = [];
+        // Keep cached agents if background refresh fails
       } finally {
         this.loading = false;
         cx.notify();
@@ -73,25 +79,7 @@ export class NewMenu {
       .gap(2)
       .bg(t.popover)
       .overflow_y_scrollbar()
-      .child(div().px(8).pt(2).pb(4).text_size(10).font_semibold().text_color(t.dim).child("LAUNCH AGENT"))
-      .when(this.loading, (e) => e.child(div().px(8).py(6).text_size(11.5).text_color(t.dim).child("Checking installed agents…")))
-      .children(
-        this.agents.map((a) =>
-          menuRow(
-            `nm-ag-${a.key}`,
-            progIcon(a, 14, t.accent),
-            a.name,
-            "Tab",
-            () => {
-              this.close();
-              run("tab.new", { argv: a.run });
-            },
-            t
-          )
-        )
-      )
-      .child(div().my(4).h(1).bg(t.border))
-      .child(div().px(8).pb(3).text_size(10).font_semibold().text_color(t.dim).child("WORKSPACE"))
+      .child(div().px(8).pt(2).pb(3).text_size(10).font_semibold().text_color(t.dim).child("WORKSPACE"))
       .child(
         menuRow(
           "nm-shell",
@@ -100,7 +88,7 @@ export class NewMenu {
           "⌘T",
           () => {
             this.close();
-            run("tab.new");
+            run("tab.new", sp ? { space: sp.id } : {});
           },
           t
         )
@@ -160,6 +148,29 @@ export class NewMenu {
               t
             )
           )
+      )
+      .child(div().my(4).h(1).bg(t.border))
+      .child(div().px(8).pb(4).text_size(10).font_semibold().text_color(t.dim).child("LAUNCH AGENT"))
+      .when(this.loading && this.agents.length === 0, (e) =>
+        e.child(div().px(8).py(6).text_size(11.5).text_color(t.dim).child("Checking installed agents…"))
+      )
+      .when(!this.loading && this.agents.length === 0, (e) =>
+        e.child(div().px(8).py(6).text_size(11.5).text_color(t.dim).child("No installed agents found"))
+      )
+      .children(
+        this.agents.map((a) =>
+          menuRow(
+            `nm-ag-${a.key}`,
+            progIcon(a, 14, t.accent),
+            a.name,
+            "Tab",
+            () => {
+              this.close();
+              run("tab.new", sp ? { space: sp.id, argv: a.run } : { argv: a.run });
+            },
+            t
+          )
+        )
       );
   }
 }

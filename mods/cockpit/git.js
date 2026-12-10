@@ -8,7 +8,7 @@ export const READ = [
   "-c", "core.quotepath=false",
 ];
 
-const MAX_SNAP_FILES = 50;
+const MAX_SNAP_FILES = 100;
 const MAX_SNAP_BYTES = 200_000;
 const MAX_DIFF_LINES = 50_000;
 
@@ -352,6 +352,28 @@ export async function captureBaseline(root, on, summary = null) {
     at: Date.now(),
     files,
   };
+}
+
+// Check if any already-dirty file in `summary` changed on disk since `baseline`
+// (catches manual edits that keep the same git +/- line counts so repo.sig stays equal).
+export async function baselineHasFileDrift(baseline, summary) {
+  if (!baseline?.files || !summary?.files?.length) return false;
+  const { root, on } = baseline;
+  const dirty = summary.files.slice(0, MAX_SNAP_FILES);
+  if (dirty.length !== baseline.files.size) return true;
+  const checks = await Promise.all(
+    dirty.map(async (f) => {
+      const base = baseline.files.get(f.path);
+      if (!base) return true;
+      if (f.letter === "D") return base.hash !== "deleted";
+      const fRoot = f.repoRoot || root;
+      const fRel = f.relPath || f.path;
+      const text = await readTextFile(`${fRoot}/${fRel}`, { on }).catch(() => null);
+      if (text === null) return base.hash !== "missing";
+      return fnv(text) !== base.hash;
+    })
+  );
+  return checks.some(Boolean);
 }
 
 // Pure-JS LCS line diff for comparing pre-request dirty file vs post-request file!

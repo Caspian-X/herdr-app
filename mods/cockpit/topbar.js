@@ -35,6 +35,7 @@ export class Topbar {
     this.hoverTab = null;
     this.lastTitle = null;
     this.lastBadge = null;
+    this.agentStatuses = new Map();
     this.token = Symbol("cockpit-tracker");
     if (checking()) return;
     store.owner = this.token;
@@ -75,13 +76,13 @@ export class Topbar {
       mod: "cockpit",
       kind: "popup",
       width: 248,
-      height: 310,
+      height: 340,
       at: pos ? { x: Math.max(8, pos.x - 160), y: pos.y + 10 } : "pointer",
       props: { part: "newmenu" },
     });
   }
 
-  render() {
+  render(cx) {
     // Subscribe to tracker revisions.
     shared("cockpit.rev");
     const t = theme();
@@ -90,6 +91,29 @@ export class Topbar {
     const active = spList.find((s) => s.active);
     const agList = agents();
     const paneList = panes();
+
+    // Immediately tick tracker when any agent enters or leaves "working"
+    // so the pre-request baseline is captured right at prompt submission.
+    if (!checking()) {
+      let transition = false;
+      const seen = new Set();
+      for (const a of agList) {
+        seen.add(a.address);
+        const prev = this.agentStatuses.get(a.address);
+        if (prev !== undefined && prev !== a.status && (a.status === "working" || prev === "working")) {
+          transition = true;
+        }
+        this.agentStatuses.set(a.address, a.status);
+      }
+      for (const addr of this.agentStatuses.keys()) {
+        if (!seen.has(addr)) this.agentStatuses.delete(addr);
+      }
+      if (transition && cx) {
+        cx.spawn(async () => {
+          await tickTracker(this.token, true);
+        });
+      }
+    }
 
     // Update OS window title and macOS Dock badge only when changed.
     if (!checking()) {

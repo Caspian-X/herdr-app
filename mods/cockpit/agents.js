@@ -677,7 +677,7 @@ export class AgentsPanel {
                           mod: "cockpit",
                           kind: "popup",
                           width: 248,
-                          height: 310,
+                          height: 340,
                           at: pos ? { x: pos.x, y: pos.y + 8 } : "pointer",
                           props: { part: "newmenu" },
                         });

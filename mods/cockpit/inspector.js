@@ -14,6 +14,7 @@ import {
   checking,
 } from "herdr";
 import * as G from "./git.js";
+import { langFromPath, tokenizeLine, tokenColor } from "./syntax.js";
 import {
   I,
   stop,
@@ -121,6 +122,7 @@ export class Inspector {
   init(_p, cx) {
     this.mode = localStorage.getItem("cockpit.inspector.mode") ?? "request"; // request | tree | commits
     this.selectedReqId = null;
+    this.lastSeenTopSeq = new Map(); // targetKey -> highest seen request seq id
     this.selectedFile = null; // { key, file, diffMode }
     this.selectedCommit = null;
     this.commitsCache = new Map(); // repoKey -> { at, list, loading }
@@ -178,7 +180,7 @@ export class Inspector {
     if (req && req.at !== this.lastInspectAt) {
       this.lastInspectAt = req.at;
       if (req.mode) this.mode = req.mode;
-      if (req.reqId) this.selectedReqId = req.reqId;
+      this.selectedReqId = req.reqId ?? null;
       this.selectedFile = null;
       this.cursor = -1;
     }
@@ -319,16 +321,43 @@ export class Inspector {
     return next;
   }
 
-  diffModel(cacheKey, d) {
+  diffModel(cacheKey, d, filePath = "") {
     let ek = this.expandedFolds.get(cacheKey);
     if (!ek) {
       ek = new Set();
       this.expandedFolds.set(cacheKey, ek);
     }
-    const ck = `${this.collapse}|${ek.size}|${Math.round(this.width)}`;
+    const lang = langFromPath(filePath);
+    const ck = `${this.collapse}|${ek.size}|${Math.round(this.width)}|${lang ?? ""}`;
     if (d.cache?.key === ck) return d.cache;
     const lines = d.lines ?? [];
     let rows = buildInlineRows(lines);
+    if (lang) {
+      let inLeft = false;
+      let inRight = false;
+      for (const row of rows) {
+        if (row.k === "gap") {
+          inLeft = false;
+          inRight = false;
+          continue;
+        }
+        if (row.k === "ctx") {
+          const res = tokenizeLine(row.l.text, lang, inLeft || inRight);
+          row.lt = res.tokens;
+          row.rt = res.tokens;
+          inLeft = res.inBlock;
+          inRight = res.inBlock;
+        } else if (row.k === "del") {
+          const res = tokenizeLine(row.l.text, lang, inLeft);
+          row.lt = res.tokens;
+          inLeft = res.inBlock;
+        } else if (row.k === "add") {
+          const res = tokenizeLine(row.r.text, lang, inRight);
+          row.rt = res.tokens;
+          inRight = res.inBlock;
+        }
+      }
+    }
     if (this.collapse) rows = foldRows(rows, ek);
     const maxN = lines.reduce((m, l) => Math.max(m, l.a ?? 0, l.b ?? 0), 0);
     const gw = Math.max(26, Math.ceil(String(maxN).length * CW) + 12);
@@ -375,14 +404,58 @@ export class Inspector {
   }
 
   // --- Diff Row Rendering ---
-  renderSpans(text, start, hl, color) {
-    if (!hl || hl[1] <= start || hl[0] >= start + text.length) return div().child(text || " ");
-    const a = Math.max(0, hl[0] - start);
-    const b = Math.min(text.length, hl[1] - start);
-    return h_flex()
-      .when(a > 0, (e) => e.child(div().child(text.slice(0, a))))
-      .child(div().bg(color).rounded(2).child(text.slice(a, b)))
-      .when(b < text.length, (e) => e.child(div().child(text.slice(b))));
+  renderSpans(text, start, hl, wordBg, tokens, t) {
+    if (!text) return div().child(" ");
+    const end = start + text.length;
+    const hasHl = hl && hl[1] > start && hl[0] < end;
+    const hlA = hasHl ? Math.max(start, hl[0]) : -1;
+    const hlB = hasHl ? Math.min(end, hl[1]) : -1;
+
+    if (!tokens || !tokens.length) {
+      if (!hasHl) return div().child(text);
+      const a = hlA - start;
+      const b = hlB - start;
+      return h_flex()
+        .when(a > 0, (e) => e.child(div().child(text.slice(0, a))))
+        .child(div().bg(wordBg).rounded(2).child(text.slice(a, b)))
+        .when(b < text.length, (e) => e.child(div().child(text.slice(b))));
+    }
+
+    // Build contiguous segments within [start, end], splitting at both token & word-diff boundaries.
+    const cuts = [start, end];
+    if (hasHl) {
+      if (hlA > start && hlA < end) cuts.push(hlA);
+      if (hlB > start && hlB < end) cuts.push(hlB);
+    }
+    const overlap = [];
+    for (const tok of tokens) {
+      if (tok.e <= start) continue;
+      if (tok.s >= end) break;
+      const ts = Math.max(start, tok.s);
+      const te = Math.min(end, tok.e);
+      overlap.push({ s: ts, e: te, k: tok.k });
+      if (ts > start) cuts.push(ts);
+      if (te < end) cuts.push(te);
+    }
+    if (overlap.length === 0 && !hasHl) return div().child(text);
+
+    cuts.sort((x, y) => x - y);
+    const children = [];
+    let ti = 0;
+    for (let i = 0; i + 1 < cuts.length; i++) {
+      const a = cuts[i];
+      const b = cuts[i + 1];
+      if (b <= a) continue;
+      while (ti < overlap.length && overlap[ti].e <= a) ti++;
+      const kind = ti < overlap.length && overlap[ti].s <= a && overlap[ti].e >= b ? overlap[ti].k : null;
+      const fg = kind ? tokenColor(kind, t) : null;
+      const inHl = hasHl && a >= hlA && b <= hlB;
+      let el = div().child(text.slice(a - start, b - start));
+      if (fg) el = el.text_color(fg);
+      if (inHl) el = el.bg(wordBg).rounded(2);
+      children.push(el);
+    }
+    return h_flex().children(children);
   }
 
   renderDiffRow(row, idx, m, t) {
@@ -409,6 +482,7 @@ export class Inspector {
     const kind = row.k === "ctx" ? "ctx" : row.k;
     const cell = kind === "add" ? row.r : row.l;
     const chunks = kind === "add" ? row.rc : row.lc;
+    const tokens = kind === "add" ? row.rt : row.lt;
     const bg = kind === "del" ? "#cc241d22" : kind === "add" ? "#98971a22" : null;
     const gbg = kind === "del" ? "#cc241d34" : kind === "add" ? "#98971a34" : null;
     const wordBg = kind === "del" ? "#fb493458" : "#b8bb264c";
@@ -453,7 +527,7 @@ export class Inspector {
                 .h(LH)
                 .whitespace_nowrap()
                 .text_color(t.foreground)
-                .child(this.renderSpans(c, ci * m.cols, cell?.hl, wordBg))
+                .child(this.renderSpans(c, ci * m.cols, cell?.hl, wordBg, tokens, t))
             )
           )
       );
@@ -523,8 +597,8 @@ export class Inspector {
       )
       .child(
         div()
-          .flex_none()
-          .max_w(180)
+          .flex_initial()
+          .min_w(0)
           .truncate()
           .text_size(12)
           .text_color(active ? "#fbf1c7" : t.foreground)
@@ -550,13 +624,13 @@ export class Inspector {
       .when(Boolean(dir), (e) =>
         e.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(dir))
       )
-      .when(!dir, (e) => e.child(div().flex_1()))
+      .when(!dir, (e) => e.child(div().flex_1().min_w(0)))
       .when(hov && Boolean(actions), (e) => e.children(actions))
       .when(!hov || !actions, (e) =>
         e
-          .when(f.binary, (b) => b.child(div().text_size(10).text_color(t.dim).child("bin")))
-          .when(!f.binary && f.add > 0, (b) => b.child(div().text_size(10.5).text_color("#b8bb26").child(`+${f.add}`)))
-          .when(!f.binary && f.del > 0, (b) => b.child(div().text_size(10.5).text_color("#fb4934").child(`-${f.del}`)))
+          .when(f.binary, (b) => b.child(div().flex_none().text_size(10).text_color(t.dim).child("bin")))
+          .when(!f.binary && f.add > 0, (b) => b.child(div().flex_none().text_size(10.5).text_color("#b8bb26").child(`+${f.add}`)))
+          .when(!f.binary && f.del > 0, (b) => b.child(div().flex_none().text_size(10.5).text_color("#fb4934").child(`-${f.del}`)))
       );
   }
 
@@ -589,8 +663,22 @@ export class Inspector {
         })
       : rawRequests;
 
-    const meaningfulReqs = requests.filter((r) => r.live || (r.files?.length ?? 0) > 0);
-    const emptyReqs = requests.filter((r) => !r.live && (r.files?.length ?? 0) === 0);
+    const latestReq = requests[0] ?? null;
+    if (target?.key && latestReq) {
+      const curSeq = Number(String(latestReq.id ?? "").replace(/^req-/, "")) || 0;
+      const prevSeq = this.lastSeenTopSeq.get(target.key);
+      if (prevSeq !== undefined && curSeq > prevSeq) {
+        this.selectedReqId = latestReq.id;
+        this.selectedFile = null;
+        this.cursor = -1;
+      }
+      this.lastSeenTopSeq.set(target.key, Math.max(prevSeq ?? 0, curSeq));
+    }
+
+    // Always keep the latest request (index 0) visible even with 0 changes;
+    // fold only older 0-change requests behind "+N unchanged".
+    const meaningfulReqs = requests.filter((r, idx) => idx === 0 || r.live || (r.files?.length ?? 0) > 0);
+    const emptyReqs = requests.filter((r, idx) => idx > 0 && !r.live && (r.files?.length ?? 0) === 0);
     const hasMeaningfulReqs = meaningfulReqs.length > 0;
 
     const nodeW = layoutNode("inspector")?.size?.px ?? this.width;
@@ -997,8 +1085,8 @@ export class Inspector {
               .hover((s) => s.bg(t.hover).text_color(t.foreground))
               .on_click((_e, cx) => {
                 this.showEmptyReqs = !this.showEmptyReqs;
-                if (!this.showEmptyReqs && activeReq && !activeReq.live && activeReq.files.length === 0) {
-                  this.selectedReqId = meaningfulReqs[0]?.id ?? null;
+                if (!this.showEmptyReqs && activeReq && activeReq.id !== latestReq?.id && !activeReq.live && activeReq.files.length === 0) {
+                  this.selectedReqId = latestReq?.id ?? null;
                   this.selectedFile = null;
                 }
                 cx.notify();
@@ -1511,7 +1599,7 @@ export class Inspector {
     if (activeDiff) {
       const d = this.ensureDiff(activeDiff.key, activeDiff.sig, activeDiff.loader, cx);
       const ready = d.lines && !d.binary && !d.error;
-      const m = ready ? this.diffModel(activeDiff.key, d) : null;
+      const m = ready ? this.diffModel(activeDiff.key, d, activeDiff.path) : null;
 
       const diffToolbar = h_flex()
         .h(30)

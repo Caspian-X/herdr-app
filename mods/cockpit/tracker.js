@@ -20,6 +20,7 @@ export const store = {
   inFlight: new Set(),      // dedup async work per key
   reqCounter: 0,
   lastGitTick: 0,
+  pendingTick: false,
 };
 
 function trimHistory(rec) {
@@ -247,7 +248,17 @@ export async function refreshRepo(root, on, force = false, candidatePaths = [], 
 async function ensureRestBaseline(rec, root, on, summary, extraPaths = []) {
   const rk = repoKey(root, on);
   if (rec.restBaseline && rec.restBaseline.sig === summary.sig && repoKey(rec.restBaseline.root, rec.restBaseline.on) === rk) {
-    return rec.restBaseline;
+    if (!summary.isNonGit) {
+      if ((summary.files?.length ?? 0) === 0) return rec.restBaseline;
+      if (Date.now() - (rec.restBaseline.at ?? 0) < 2500) return rec.restBaseline;
+      const drifted = await G.baselineHasFileDrift(rec.restBaseline, summary).catch(() => false);
+      if (!drifted) {
+        rec.restBaseline.at = Date.now();
+        return rec.restBaseline;
+      }
+    } else if (Date.now() - (rec.restBaseline.at ?? 0) < 2500) {
+      return rec.restBaseline;
+    }
   }
   const key = `base:${rec.address}`;
   if (store.inFlight.has(key)) return rec.restBaseline;
@@ -462,10 +473,16 @@ export async function forceRefreshAll() {
 export async function tickTracker(ownerToken, allowHidden = false) {
   if (store.owner !== ownerToken) return;
   if (!allowHidden && window()?.visible === false) return;
-  if (store.ticking) return;
+  if (store.ticking) {
+    store.pendingTick = true;
+    return;
+  }
   store.ticking = true;
   try {
-    await tickTrackerInner(ownerToken);
+    do {
+      store.pendingTick = false;
+      await tickTrackerInner(ownerToken);
+    } while (store.pendingTick && store.owner === ownerToken);
   } catch (e) {
     store.lastError = String(e?.message ?? e);
   } finally {
@@ -475,6 +492,7 @@ export async function tickTracker(ownerToken, allowHidden = false) {
 
 async function tickTrackerInner(ownerToken) {
   if (store.owner !== ownerToken) return;
+  const tickStart = Date.now();
 
   const gitTick = shared("cockpit.gitTick") ?? 0;
   const forceFromGit = gitTick !== store.lastGitTick;
@@ -482,7 +500,7 @@ async function tickTrackerInner(ownerToken) {
 
   const list = agents();
   const activeSpaces = spaces();
-  const seenRepos = new Map(); // rk -> { root, on, hasWorking, isActive, paths: Set, ocEdits: [] }
+  const seenRepos = new Map(); // rk -> { root, on, hasWorking, needsFresh, isActive, paths: Set, ocEdits: [] }
   const agentPaths = new Map(); // address -> string[]
   const agentOcEdits = new Map(); // address -> Array
 
@@ -502,6 +520,7 @@ async function tickTrackerInner(ownerToken) {
 
     const rk = repoKey(root, loc.on);
     const detected = F.extractEditedPathsFromTerminal(a.address, loc.cwd);
+    const startingWork = a.status === "working" && rec.status !== "working";
     const finishing = rec.status === "working" && a.status !== "working";
     const ocEdits = isOpenCodeAgent(a)
       ? await F.queryOpenCodeSessionEdits(loc.cwd, agentDisplayTitle(a), loc.on, forceFromGit || finishing)
@@ -517,6 +536,7 @@ async function tickTrackerInner(ownerToken) {
       root,
       on: loc.on,
       hasWorking: (prevSeen?.hasWorking ?? false) || a.status === "working" || !!rec.activeReq?.live,
+      needsFresh: (prevSeen?.needsFresh ?? false) || startingWork || finishing,
       isActive: (prevSeen?.isActive ?? false) || a.focused,
       paths,
       ocEdits: combinedOc,
@@ -534,21 +554,22 @@ async function tickTrackerInner(ownerToken) {
       const root = await resolveRoot(cwd, on);
       if (root) {
         const rk = repoKey(root, on);
-        if (!seenRepos.has(rk)) seenRepos.set(rk, { root, on, hasWorking: false, isActive: true, paths: new Set(), ocEdits: [] });
+        if (!seenRepos.has(rk)) seenRepos.set(rk, { root, on, hasWorking: false, needsFresh: false, isActive: true, paths: new Set(), ocEdits: [] });
         else seenRepos.get(rk).isActive = true;
       }
     }
   }
 
-  // 2. Refresh due repos (fast when working/active, gentle when idle).
+  // 2. Refresh due repos (fast when working/active, immediate on request start/finish).
   const now = Date.now();
   await Promise.all(
     Array.from(seenRepos.entries()).map(async ([rk, info]) => {
       const cur = store.repos.get(rk);
       const age = cur ? now - cur.at : Infinity;
-      const interval = info.hasWorking ? 2400 : info.isActive ? 4000 : 12000;
-      if (forceFromGit || age >= interval) {
-        await refreshRepo(info.root, info.on, forceFromGit, Array.from(info.paths), info.ocEdits);
+      const interval = info.hasWorking ? 2400 : info.isActive ? 2000 : 10000;
+      const mustForce = forceFromGit || info.needsFresh;
+      if (mustForce || age >= interval) {
+        await refreshRepo(info.root, info.on, mustForce, Array.from(info.paths), info.ocEdits);
       }
     })
   );
@@ -583,12 +604,20 @@ async function tickTrackerInner(ownerToken) {
         rec.activeReq = null;
       }
       const rk = repoKey(root, loc.on);
-      const baseline =
-        rec.restBaseline && repoKey(rec.restBaseline.root, rec.restBaseline.on) === rk
-          ? rec.restBaseline
-          : summary.isNonGit
-          ? await F.captureFolderBaseline(root, loc.on, [])
-          : await G.captureBaseline(root, loc.on, summary);
+      const workingForMs = a.since ? Math.max(0, tickStart - a.since) : 0;
+      // When caught right at prompt submission (< 2s), always capture a fresh baseline
+      // so any manual edits made before asking the agent are excluded from this request.
+      const canReuseRest =
+        workingForMs >= 2000 &&
+        rec.restBaseline &&
+        repoKey(rec.restBaseline.root, rec.restBaseline.on) === rk &&
+        rec.restBaseline.sig === summary.sig;
+      const baseline = canReuseRest
+        ? rec.restBaseline
+        : summary.isNonGit
+        ? await F.captureFolderBaseline(root, loc.on, [])
+        : await G.captureBaseline(root, loc.on, summary);
+      rec.restBaseline = baseline;
       rec.seq += 1;
       rec.activeReq = {
         id: `req-${++store.reqCounter}`,
