@@ -3,7 +3,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { panes, spaces, props, run, theme, shared, setShared } from "herdr";
-import { I, stop, shortCwd, progIcon } from "./helpers.js";
+import { I, stop, shortCwd, progIcon, openRightTab } from "./helpers.js";
 import { getRootFor, getRepo, getAgentRecord, getLatestMeaningfulReq, getAgentExternalFiles } from "./tracker.js";
 
 function programInk(base, background) {
@@ -179,7 +179,7 @@ export class PaneHeader {
                 reqId: reqCount > 0 ? req.id : null,
                 at: Date.now(),
               });
-              run("layout.show", { id: "inspector" });
+              openRightTab("inspector-panel");
             })
             .tooltip(reqCount > 0 ? `Request #${req.num} changes — click to inspect` : "Uncommitted changes — click to inspect")
             .child(svg(I("diff")).size(10.5).text_color(reqCount > 0 ? base.accent : base.dim))

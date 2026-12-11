@@ -44,8 +44,22 @@ Reason: mods cannot import files from other mod folders
 Agent-first cockpit in Gruvbox Dark Hard (`themes/gruvbox-obsidian.json`, `#141617` obsidian chrome
 framing `#1d2021` rounded sheets).
 
-- Single mod `mods/cockpit/` dispatching on `props.part` (`topbar`, `agents`, `inspector`, `pane`,
-  `status`, `newmenu`, `agentmenu`, `confirm`, `repomenu`).
+- Single mod `mods/cockpit/` dispatching on `props.part` (`topbar`, `agents`, `inspector`, `tickets`,
+  `ticketfilter`, `ticketeditor`, `pane`, `status`, `newmenu`, `agentmenu`, `confirm`, `repomenu`).
+- Right drawer (`inspector` column) holds a mutually-exclusive `stack` (`right-stack`) switching between
+  `inspector-panel` (Changes) and `tickets-panel` (Jira Tickets) via topbar pills (`toggleRightTab` /
+  `openRightTab` in `helpers.js`). Clicking either tab closes the other; clicking the active tab hides the drawer.
+- Jira Tickets drawer (`jira.js`, `tickets.js`, `ticket_editor.js`): powered by `acli` CLI (manual refresh +
+  on-open/after-edit fetches only; no background polling). Per-device Board URL / board ID / project key is
+  stored strictly in untracked `localStorage` (`cockpit.jira.config`) + `shared.json` (`cockpit.jiraConfig`)
+  so zero personal or org identifiers are ever committed to git. Includes `My Tickets` (grouped by sprint),
+  `Created` (recent by me), and `Team` (board sprints) tabs, purple clickable Epic pills (enriched via
+  cached `workitem view --fields parent`), full board teammate directory (`fetchBoardDirectory`), multi-select
+  filter popups (`ticketfilter` for People, Status, Sprint, Priority & Type), and a draggable floating
+  `kind: "window"` editor (`ticketeditor`, opened on double-click, 4-edge clamped on open/drop) with
+  Markdown↔ADF round-tripping for Description & Comments plus Summary, Status transitions, Assignee, Labels,
+  and Browser link. `acli` gotcha: `sprint list-workitems --json` emits concatenated JSON objects (one per
+  30-item page) — parse with `parseJsonStream()` instead of bare `JSON.parse()`.
 - `topbar.js` drives the single read-only git + per-request snapshot tracker (`tracker.js`, `git.js`),
   publishing `cockpit.rev` when repo/request deltas change, and updates window title + macOS Dock badge.
 - Supports single git repos, depth-1 multi-repo workspaces (e.g. `services-team`), non-git folders,
@@ -57,8 +71,10 @@ framing `#1d2021` rounded sheets).
 - Inspector file lists use the `relative` + `absolute inset_0 overflow_y_scroll()` + `Scrollbar.vertical`
   pattern with a draggable resize handle (`cockpit.inspector.fileListHeight` in `localStorage`).
   Gotcha: in `kind: "popup"` overlays, give the root explicit `.w(W).h(H)` (a `size_full()` root with
-  only `absolute` children collapses to 0px height), and open positioned popups from `on_mouse_down("left")`
-  (`ClickEvent` has no `.position`, only `MouseButtonEvent` does).
+  only `absolute` children collapses to 0px height), open positioned popups from `on_mouse_down("left")`
+  (`ClickEvent` has no `.position`, only `MouseButtonEvent` does), and never put `relative`+`absolute inset_0`
+  scroll columns inside `h_flex()` (`h_flex` sets `items_center()`, collapsing them to 0px height — use
+  `div().flex().flex_row().items_stretch()` with `.h_full()` on each column instead).
 - Per-request tracking: keeps a warm read-only baseline at rest (including dirty-file content drift checks
   via `git.js` `baselineHasFileDrift`), triggers immediate tracker ticks from `topbar.js` on agent `working`
   transitions, captures a fresh baseline when caught within 2s of prompt start (excluding pre-prompt manual
@@ -82,8 +98,8 @@ framing `#1d2021` rounded sheets).
   `hc` resolve.
 - Agent cards place the vertical colored status bar just outside the left card border; pane header actions
   stay mounted (dimmed at rest, full opacity on hover) so the inline changes pill never shifts on hover.
-- Keys in `keys.json` section `layout:gruvbox-cockpit` (⌘I inspector, ⌘B sidebar, ⌘O open folder,
-  ⇧⌘R/G/H Request/Tree/Commits views, ⇧⌘K manual baseline snapshot, ⇧⌘E wide/standard inspector).
+- Keys in `keys.json` section `layout:gruvbox-cockpit` (⌘I Changes drawer, ⇧⌘J Tickets drawer, ⌘B sidebar,
+  ⌘O open folder, ⇧⌘R/G/H Request/Tree/Commits views, ⇧⌘K manual baseline snapshot, ⇧⌘E wide/standard drawer).
 
 ## Config Git Repo
 

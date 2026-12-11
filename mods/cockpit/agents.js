@@ -23,6 +23,8 @@ import {
   RANK,
   agentDisplayTitle,
   agentLocation,
+  openRightTab,
+  recordBodyHeight,
   duration,
   progIcon,
   layoutNode,
@@ -81,7 +83,7 @@ export class AgentsPanel {
     run("agent.focus", { terminal: a.address });
     if (openChanges) {
       setShared("cockpit.inspect", { address: a.address, mode: "request", at: Date.now() });
-      run("layout.show", { id: "inspector" });
+      openRightTab("inspector-panel");
     }
   }
 
@@ -373,7 +375,7 @@ export class AgentsPanel {
               at: Date.now(),
             });
             run("agent.focus", { terminal: a.address });
-            run("layout.show", { id: "inspector" });
+            openRightTab("inspector-panel");
           })
           .tooltip("Click to inspect these file changes")
           .child(svg(I("diff")).size(10).flex_none().text_color(hasReqChanges ? t.accent : t.dim))
@@ -488,6 +490,7 @@ export class AgentsPanel {
       .min_h(0)
       .bg(t.background)
       .on_size_change((size, cx) => {
+        if (size?.height) recordBodyHeight(size.height);
         const w = size.width / (settings().zoom ?? 1);
         if (Math.abs(w - this.width) > 2) {
           this.width = w;

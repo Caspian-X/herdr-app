@@ -16,7 +16,7 @@ import {
   notify,
   checking,
 } from "herdr";
-import { I, progIcon, agentLocation, agentDisplayTitle } from "./helpers.js";
+import { I, progIcon, agentLocation, agentDisplayTitle, openRightTab } from "./helpers.js";
 import * as G from "./git.js";
 import { getRootFor, getRepo, repoKey, captureManualCheckpoint } from "./tracker.js";
 
@@ -216,7 +216,7 @@ export class AgentMenu {
             this.close();
             run("agent.focus", { terminal: p.address });
             setShared("cockpit.inspect", { address: p.address, mode: "request", at: Date.now() });
-            run("layout.show", { id: "inspector" });
+            openRightTab("inspector-panel");
           },
           t
         )
@@ -239,7 +239,7 @@ export class AgentMenu {
             captureManualCheckpoint(a.address, agentDisplayTitle(a), root, loc.on).then((req) => {
               if (req) {
                 setShared("cockpit.inspect", { address: a.address, mode: "request", reqId: req.id, at: Date.now() });
-                run("layout.show", { id: "inspector" });
+                openRightTab("inspector-panel");
                 notify({ title: `Baseline Checkpoint #${req.num} captured`, level: "success", timeout: 2200 });
               }
             });

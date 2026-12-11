@@ -85,7 +85,8 @@
     "cmd-alt-s": "gb.toggle-mode"
   },
   "layout:gruvbox-cockpit": {
-    "cmd-i": "layout.toggle:inspector",
+    "cmd-i": "cockpit.toggle-changes",
+    "cmd-shift-j": "cockpit.toggle-tickets",
     "cmd-b": "layout.toggle:sidebar",
     "cmd-o": "cockpit.open-folder",
     "cmd-shift-r": "cockpit.view-request",

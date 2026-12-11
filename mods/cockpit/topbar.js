@@ -23,10 +23,13 @@ import {
   leadPanes,
   tabLabel,
   progIcon,
-  layoutNode,
+  activeRightTab,
+  toggleRightTab,
+  recordWindowWidth,
   activeTarget,
   RANK,
 } from "./helpers.js";
+import { jiraStore } from "./jira.js";
 import {
   takeTrackerOwnership,
   releaseTrackerOwnership,
@@ -101,6 +104,14 @@ export class Topbar {
 
   command(c) {
     if (c === "open-folder") this.openFolder();
+    else if (c === "toggle-tickets" || c === "toggle-changes") {
+      // Guard against stale copy handling one command right after a hot reload.
+      const now = Date.now();
+      const prev = shared("cockpit.cmdGuard");
+      if (prev && prev.c === c && now - prev.at < 200) return;
+      setShared("cockpit.cmdGuard", { c, at: now });
+      toggleRightTab(c === "toggle-tickets" ? "tickets-panel" : "inspector-panel");
+    }
   }
 
   openNewMenu(e) {
@@ -116,8 +127,9 @@ export class Topbar {
   }
 
   render(cx) {
-    // Subscribe to tracker revisions.
+    // Subscribe to tracker & Jira revisions.
     shared("cockpit.rev");
+    shared("cockpit.jiraRev");
     const t = theme();
     const w = window();
     const spList = spaces();
@@ -357,9 +369,10 @@ export class Topbar {
     const doneCount = urgentAgents.filter((a) => a.status === "done").length;
     const topUrgent = urgentAgents[0] ?? null;
 
-    // 4. Changes Inspector Pill (shows live active request / repo delta!)
-    const inspectorNode = layoutNode("inspector");
-    const inspectorOpen = inspectorNode && !inspectorNode.hidden;
+    // 4. Right Drawer Tabs: Changes Inspector vs Tickets (mutually exclusive)
+    const rightActive = activeRightTab();
+    const changesOpen = rightActive === "inspector-panel";
+    const ticketsOpen = rightActive === "tickets-panel";
     const target = activeTarget();
     const targetRoot = target ? getRootFor(target.cwd, target.on) : null;
     const targetRepo = targetRoot ? getRepo(targetRoot, target.on) : null;
@@ -371,10 +384,14 @@ export class Topbar {
     const changeFiles = targetReq?.files?.length || ((targetRepo?.files?.length ?? 0) + targetExt.length) || 0;
     const changeAdd = targetReq?.files?.length ? targetReq.totalAdd : (targetRepo?.totalAdd ?? 0) + extAdd;
     const changeDel = targetReq?.files?.length ? targetReq.totalDel : (targetRepo?.totalDel ?? 0) + extDel;
+    const ticketCount = jiraStore.tabs.my.items.length;
 
     return h_flex()
       .id("cockpit-topbar")
       .size_full()
+      .on_size_change((size) => {
+        if (size?.width) recordWindowWidth(size.width);
+      })
       .pl(lights)
       .pr(10)
       .gap(6)
@@ -490,19 +507,19 @@ export class Topbar {
           .items_center()
           .rounded(6)
           .cursor_pointer()
-          .bg(inspectorOpen ? t.selected : t.surface)
+          .bg(changesOpen ? t.selected : t.surface)
           .border_1()
-          .border_color(inspectorOpen ? "#504945" : t.border)
+          .border_color(changesOpen ? "#504945" : t.border)
           .hover((s) => s.bg(t.raised))
           .on_mouse_down("left", stop)
-          .on_click(() => run("layout.toggle", { id: "inspector" }))
+          .on_click(() => toggleRightTab("inspector-panel"))
           .tooltip("Toggle Request Changes & Diff Inspector (⌘I)")
-          .child(svg(I("diff")).size(13).text_color(inspectorOpen ? t.accent : t.muted))
+          .child(svg(I("diff")).size(13).text_color(changesOpen ? t.accent : t.muted))
           .child(
             div()
               .text_size(11.5)
               .font_medium()
-              .text_color(inspectorOpen ? t.foreground : t.muted)
+              .text_color(changesOpen ? t.foreground : t.muted)
               .child("Changes")
           )
           .when(changeFiles > 0, (el) =>
@@ -525,6 +542,47 @@ export class Topbar {
                   .when(changeAdd > 0, (a) => a.child(div().text_size(10.5).text_color("#b8bb26").child(`+${changeAdd}`)))
                   .when(changeDel > 0, (a) => a.child(div().text_size(10.5).text_color("#fb4934").child(`-${changeDel}`)))
               )
+          )
+      )
+      .child(
+        h_flex()
+          .id("toggle-tickets-btn")
+          .h(26)
+          .px(9)
+          .gap(6)
+          .flex_none()
+          .items_center()
+          .rounded(6)
+          .cursor_pointer()
+          .bg(ticketsOpen ? t.selected : t.surface)
+          .border_1()
+          .border_color(ticketsOpen ? "#504945" : t.border)
+          .hover((s) => s.bg(t.raised))
+          .on_mouse_down("left", stop)
+          .on_click(() => toggleRightTab("tickets-panel"))
+          .tooltip("Toggle Jira Tickets Drawer (⇧⌘J)")
+          .child(svg(I("ticket")).size(13).text_color(ticketsOpen ? t.accent : t.muted))
+          .child(
+            div()
+              .text_size(11.5)
+              .font_medium()
+              .text_color(ticketsOpen ? t.foreground : t.muted)
+              .child("Tickets")
+          )
+          .when(ticketCount > 0, (el) =>
+            el.child(
+              div()
+                .px(5)
+                .h(16)
+                .flex()
+                .items_center()
+                .rounded(4)
+                .bg("#1d2021")
+                .text_size(10.5)
+                .font_semibold()
+                .text_color(t.accent)
+                .child(String(ticketCount))
+            )
           )
       )
       .child(

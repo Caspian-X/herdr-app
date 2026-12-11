@@ -1,9 +1,31 @@
 // Shared pure utilities for Gruvbox Cockpit.
 import { div, svg, image } from "gpui-kit";
-import { home, layout, spaces, panes, agents } from "herdr";
+import { home, layout, spaces, panes, agents, run, settings } from "herdr";
 
 export const I = (name) => `mods/cockpit/icons/${name}.svg`;
 export const stop = (_e, cx) => cx.stop_propagation();
+
+// Track live Herdr window dimensions in window pixels from full-width/full-height layout panels.
+const winMetrics = { widthPx: 1400, bodyHeightPx: 820 };
+
+export function recordWindowWidth(rawPx) {
+  if (rawPx > 0) winMetrics.widthPx = rawPx;
+}
+
+export function recordBodyHeight(rawPx) {
+  if (rawPx > 0) winMetrics.bodyHeightPx = rawPx;
+}
+
+export function getWindowBoundsPx() {
+  const z = settings()?.zoom || 1;
+  const statusHidden = layoutNode("statusbar")?.hidden === true;
+  const chromePx = (44 + 6 + (statusHidden ? 0 : 26)) * z;
+  return {
+    width: Math.max(400 * z, winMetrics.widthPx),
+    height: Math.max(300 * z, winMetrics.bodyHeightPx + chromePx),
+    zoom: z,
+  };
+}
 
 export const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 
@@ -101,6 +123,27 @@ export function findNode(node, id) {
 
 export function layoutNode(id) {
   return findNode(layout(), id);
+}
+
+export function activeRightTab() {
+  const insp = layoutNode("inspector");
+  if (!insp || insp.hidden) return null;
+  return layoutNode("right-stack")?.active ?? "inspector-panel";
+}
+
+export function openRightTab(child) {
+  run("layout.select", { stack: "right-stack", child });
+  run("layout.show", { id: "inspector" });
+}
+
+export function toggleRightTab(child) {
+  const cur = activeRightTab();
+  if (cur === child) {
+    run("layout.hide", { id: "inspector" });
+  } else {
+    run("layout.select", { stack: "right-stack", child });
+    if (!cur) run("layout.show", { id: "inspector" });
+  }
 }
 
 export function activeSpace() {

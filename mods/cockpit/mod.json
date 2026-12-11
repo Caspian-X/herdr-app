@@ -3,10 +3,15 @@
   "palette": [
     {
       "title": "Cockpit: Toggle Changes Inspector",
-      "command": "layout.toggle",
-      "args": { "id": "inspector" },
+      "command": "cockpit.toggle-changes",
       "group": "Cockpit",
       "words": "diff changes request inspector"
+    },
+    {
+      "title": "Cockpit: Toggle Jira Tickets",
+      "command": "cockpit.toggle-tickets",
+      "group": "Cockpit",
+      "words": "jira tickets sprint issues board"
     },
     {
       "title": "Cockpit: Capture Request Baseline Snapshot",

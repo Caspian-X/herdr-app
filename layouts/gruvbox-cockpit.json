@@ -162,9 +162,21 @@
           "corners": { "radii": [10, 10, 10, 10], "outside": "chrome" },
           "children": [
             {
-              "id": "inspector-panel",
-              "type": "block",
-              "content": { "mod": "cockpit", "props": { "part": "inspector" } }
+              "id": "right-stack",
+              "type": "stack",
+              "active": "inspector-panel",
+              "children": [
+                {
+                  "id": "inspector-panel",
+                  "type": "block",
+                  "content": { "mod": "cockpit", "props": { "part": "inspector" } }
+                },
+                {
+                  "id": "tickets-panel",
+                  "type": "block",
+                  "content": { "mod": "cockpit", "props": { "part": "tickets" } }
+                }
+              ]
             }
           ]
         }

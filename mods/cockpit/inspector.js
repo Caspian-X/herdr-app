@@ -26,6 +26,7 @@ import {
   duration,
   relTime,
   layoutNode,
+  openRightTab,
 } from "./helpers.js";
 import {
   getRootFor,
@@ -155,13 +156,13 @@ export class Inspector {
   command(c, cx) {
     if (c === "view-request") {
       this.setMode("request", cx);
-      run("layout.show", { id: "inspector" });
+      openRightTab("inspector-panel");
     } else if (c === "view-tree") {
       this.setMode("tree", cx);
-      run("layout.show", { id: "inspector" });
+      openRightTab("inspector-panel");
     } else if (c === "view-commits") {
       this.setMode("commits", cx);
-      run("layout.show", { id: "inspector" });
+      openRightTab("inspector-panel");
     } else if (c === "snapshot") {
       this.doSnapshot(cx);
     } else if (c === "expand-inspector") {
