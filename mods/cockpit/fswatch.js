@@ -191,7 +191,7 @@ export function extractEditedPathsFromTerminal(address, cwd) {
 }
 
 // --- OpenCode SQLite Session Edit Reader (local only, read-only) ---
-const ocSessionListCache = { at: 0, sessions: [], unavailable: false };
+const ocSessionListCache = { at: 0, sessions: [], unavailableUntil: 0 };
 const ocPartsCache = new Map(); // sessionId -> { timeUpdated, edits }
 
 function sqlEscape(s) {
@@ -203,9 +203,9 @@ function opencodeDbPath() {
 }
 
 async function listOpenCodeSessions(force = false) {
-  if (ocSessionListCache.unavailable) return [];
   const now = Date.now();
-  if (!force && now - ocSessionListCache.at < 2500) return ocSessionListCache.sessions;
+  if (now < ocSessionListCache.unavailableUntil) return [];
+  if (!force && now >= ocSessionListCache.at && now - ocSessionListCache.at < 2500) return ocSessionListCache.sessions;
   const r = await exec(
     "sqlite3",
     [
@@ -218,10 +218,11 @@ async function listOpenCodeSessions(force = false) {
   ).catch(() => null);
   if (!r || r.code !== 0) {
     if (r?.stderr?.includes("unable to open") || r?.stderr?.includes("no such table")) {
-      ocSessionListCache.unavailable = true;
+      ocSessionListCache.unavailableUntil = Date.now() + 60_000;
     }
     return ocSessionListCache.sessions;
   }
+  ocSessionListCache.unavailableUntil = 0;
   try {
     ocSessionListCache.sessions = r.stdout.trim() ? JSON.parse(r.stdout) : [];
     ocSessionListCache.at = Date.now();

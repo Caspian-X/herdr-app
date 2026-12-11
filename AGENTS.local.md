@@ -62,10 +62,15 @@ framing `#1d2021` rounded sheets).
 - Per-request tracking: keeps a warm read-only baseline at rest (including dirty-file content drift checks
   via `git.js` `baselineHasFileDrift`), triggers immediate tracker ticks from `topbar.js` on agent `working`
   transitions, captures a fresh baseline when caught within 2s of prompt start (excluding pre-prompt manual
-  edits from the next request snapshot), live-diffs files & commits during the run, seals completed requests
-  into per-agent history (preserving changed requests ahead of empty ones), always keeps & auto-selects the
-  latest request (even with 0 changes, auto-jumping when a new request starts), and folds only older 0-change
-  requests behind a `+N unchanged` toggle pill.
+  edits from the next request snapshot; reuses warm `restBaseline` unconditionally when caught ≥ 2s late),
+  live-diffs files & commits during the run, seals completed requests into per-agent history (preserving
+  changed requests ahead of empty ones), always keeps & auto-selects the latest request (even with 0 changes,
+  auto-jumping when a new request starts), and folds only older 0-change requests behind a `+N unchanged`
+  toggle pill.
+  Sleep/wake gotcha: `tracker.js` uses 20s TTL locks (`tickingToken`/`tickingAt` + `inFlight` Map) and
+  `topbar.js` skips idle background ticks when `window()?.visible === false` (preventing macOS DarkWake
+  subprocess stalls from deadlocking module-scope locks) while self-healing stalled timers on visibility
+  return/render.
 - Diff viewer (`inspector.js` + `syntax.js`): lightweight pure-JS Gruvbox syntax highlighter cached per
   `diffModel` and composited with word-level diff highlights; file rows prioritize full single-line filenames
   (`flex_initial().min_w(0).truncate()`) over directory paths.

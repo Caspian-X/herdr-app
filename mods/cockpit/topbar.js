@@ -27,7 +27,18 @@ import {
   activeTarget,
   RANK,
 } from "./helpers.js";
-import { store, tickTracker, getRootFor, getRepo, getAgentRecord, getLatestMeaningfulReq, getAgentExternalFiles } from "./tracker.js";
+import {
+  takeTrackerOwnership,
+  releaseTrackerOwnership,
+  noteWorkStart,
+  hasActiveWork,
+  tickTracker,
+  getRootFor,
+  getRepo,
+  getAgentRecord,
+  getLatestMeaningfulReq,
+  getAgentExternalFiles,
+} from "./tracker.js";
 
 export class Topbar {
   init(_p, cx) {
@@ -36,17 +47,33 @@ export class Topbar {
     this.lastTitle = null;
     this.lastBadge = null;
     this.agentStatuses = new Map();
+    this.agentSinces = new Map();
     this.token = Symbol("cockpit-tracker");
+    this.pollTask = null;
+    this.lastTimerAt = 0;
+    this.wasVisible = window()?.visible !== false;
     if (checking()) return;
-    store.owner = this.token;
+    takeTrackerOwnership(this.token);
     this.bgTickCount = 0;
     // Initial tick immediately (even if window is covered), then poll gently.
     cx.spawn(async () => {
       await tickTracker(this.token, true);
     });
-    cx.timer.every(1500, (cx) => {
+    this.startPolling(cx);
+  }
+
+  startPolling(cx) {
+    this.pollTask?.cancel?.();
+    this.lastTimerAt = Date.now();
+    this.pollTask = cx.timer.every(1500, (cx) => {
+      this.lastTimerAt = Date.now();
       const hidden = window()?.visible === false;
       if (hidden) {
+        // Avoid spawning git/sqlite subprocesses while idle & hidden (e.g. macOS DarkWake overnight).
+        if (!hasActiveWork()) {
+          this.bgTickCount = 0;
+          return;
+        }
         this.bgTickCount = (this.bgTickCount + 1) % 4;
         if (this.bgTickCount !== 0) return;
       } else {
@@ -56,6 +83,12 @@ export class Topbar {
         await tickTracker(this.token, hidden);
       });
     });
+  }
+
+  close() {
+    this.pollTask?.cancel?.();
+    this.pollTask = null;
+    releaseTrackerOwnership(this.token);
   }
 
   async openFolder() {
@@ -92,23 +125,50 @@ export class Topbar {
     const agList = agents();
     const paneList = panes();
 
-    // Immediately tick tracker when any agent enters or leaves "working"
-    // so the pre-request baseline is captured right at prompt submission.
+    // Immediately tick tracker when any agent enters/leaves "working",
+    // when the window becomes visible again (e.g. after macOS sleep), or if polling stalled.
     if (!checking()) {
-      let transition = false;
+      const visible = w?.visible !== false;
+      const becameVisible = visible && !this.wasVisible;
+      this.wasVisible = visible;
+
+      let shouldTick = becameVisible;
+      const now = Date.now();
+      const timerStalled =
+        visible &&
+        (!this.pollTask ||
+          this.pollTask.is_done?.() ||
+          (this.lastTimerAt > 0 && now >= this.lastTimerAt && now - this.lastTimerAt > 10_000));
+      if (timerStalled && cx) {
+        this.startPolling(cx);
+        shouldTick = true;
+      }
+
       const seen = new Set();
       for (const a of agList) {
         seen.add(a.address);
         const prev = this.agentStatuses.get(a.address);
-        if (prev !== undefined && prev !== a.status && (a.status === "working" || prev === "working")) {
-          transition = true;
+        const prevSince = this.agentSinces.get(a.address);
+        const startedWorking =
+          a.status === "working" &&
+          (prev !== "working" || (a.since != null && prevSince != null && a.since !== prevSince));
+        const leftWorking = prev === "working" && a.status !== "working";
+        if (startedWorking) {
+          noteWorkStart(a.address, a.since ?? now);
+          shouldTick = true;
+        } else if (leftWorking) {
+          shouldTick = true;
         }
         this.agentStatuses.set(a.address, a.status);
+        this.agentSinces.set(a.address, a.since ?? null);
       }
       for (const addr of this.agentStatuses.keys()) {
-        if (!seen.has(addr)) this.agentStatuses.delete(addr);
+        if (!seen.has(addr)) {
+          this.agentStatuses.delete(addr);
+          this.agentSinces.delete(addr);
+        }
       }
-      if (transition && cx) {
+      if (shouldTick && cx) {
         cx.spawn(async () => {
           await tickTracker(this.token, true);
         });

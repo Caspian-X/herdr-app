@@ -7,6 +7,8 @@ import { agentDisplayTitle, agentLocation } from "./helpers.js";
 
 const MAX_HISTORY = 12;
 const MAX_EMPTY_HISTORY = 6;
+const STALE_TICK_MS = 20_000;
+const STALE_INFLIGHT_MS = 20_000;
 
 // Shared in-memory store for all copies of the cockpit mod in this source version.
 export const store = {
@@ -17,11 +19,64 @@ export const store = {
   nonGitFiles: new Map(),   // `${on ?? ""}::${root}` -> Map<absPath, fileSnap>
   nonGitBase: new Map(),    // `${on ?? ""}::${root}` -> initial folder baseline
   agents: new Map(),        // address -> { status, seq, activeReq, history: [], restBaseline, externalMap, externalFiles, externalSig }
-  inFlight: new Set(),      // dedup async work per key
+  inFlight: new Map(),      // dedup async work per key: key -> { tok, at }
+  notedWorkStarts: new Map(), // address -> { at, since } observed by Topbar.render
   reqCounter: 0,
   lastGitTick: 0,
+  tickingToken: null,
+  tickingAt: 0,
+  lastTickAt: 0,
   pendingTick: false,
 };
+
+function isFresh(at, ttlMs, now = Date.now()) {
+  return Number.isFinite(at) && now >= at && now - at < ttlMs;
+}
+
+function acquireInFlight(key) {
+  const cur = store.inFlight.get(key);
+  if (cur && isFresh(cur.at, STALE_INFLIGHT_MS)) return null;
+  const tok = Symbol(key);
+  store.inFlight.set(key, { tok, at: Date.now() });
+  return tok;
+}
+
+function releaseInFlight(key, tok) {
+  if (store.inFlight.get(key)?.tok === tok) store.inFlight.delete(key);
+}
+
+export function takeTrackerOwnership(token) {
+  store.owner = token;
+  store.tickingToken = null;
+  store.tickingAt = 0;
+  store.pendingTick = false;
+  store.inFlight.clear();
+}
+
+export function releaseTrackerOwnership(token) {
+  if (store.owner !== token) return;
+  store.owner = null;
+  store.tickingToken = null;
+  store.tickingAt = 0;
+  store.pendingTick = false;
+  store.inFlight.clear();
+}
+
+export function noteWorkStart(address, since = null) {
+  if (!address) return;
+  store.notedWorkStarts.set(address, { at: Date.now(), since });
+}
+
+export function hasActiveWork() {
+  if (store.notedWorkStarts.size > 0) return true;
+  for (const a of agents()) {
+    if (a.status === "working") return true;
+  }
+  for (const rec of store.agents.values()) {
+    if (rec.activeReq?.live) return true;
+  }
+  return false;
+}
 
 function trimHistory(rec) {
   const changed = [];
@@ -108,9 +163,9 @@ async function resolveRoot(cwd, on) {
   const k = cwdKey(cwd, on);
   const existing = store.roots.get(k);
   const now = Date.now();
-  if (existing && now - existing.at < 30_000) return existing.root;
-  if (store.inFlight.has(`root:${k}`)) return existing?.root ?? null;
-  store.inFlight.add(`root:${k}`);
+  if (existing && isFresh(existing.at, 30_000, now)) return existing.root;
+  const lock = acquireInFlight(`root:${k}`);
+  if (!lock) return existing?.root ?? null;
   try {
     let root = await G.toplevel(cwd, on);
     let childRepos = null;
@@ -135,7 +190,7 @@ async function resolveRoot(cwd, on) {
     }
     return root;
   } finally {
-    store.inFlight.delete(`root:${k}`);
+    releaseInFlight(`root:${k}`, lock);
   }
 }
 
@@ -213,9 +268,9 @@ export async function refreshRepo(root, on, force = false, candidatePaths = [], 
   const rk = repoKey(root, on);
   const cur = store.repos.get(rk);
   const now = Date.now();
-  if (!force && cur && now - cur.at < 2000) return cur.summary;
-  if (store.inFlight.has(`repo:${rk}`)) return cur?.summary ?? null;
-  store.inFlight.add(`repo:${rk}`);
+  if (!force && cur && isFresh(cur.at, 2000, now)) return cur.summary;
+  const lock = acquireInFlight(`repo:${rk}`);
+  if (!lock) return cur?.summary ?? null;
   try {
     let summary;
     if (isNonGitRoot(root, on)) {
@@ -241,7 +296,7 @@ export async function refreshRepo(root, on, force = false, candidatePaths = [], 
     store.repos.set(rk, { summary: cur?.summary ?? null, at: Date.now(), error: String(e.message ?? e) });
     return cur?.summary ?? null;
   } finally {
-    store.inFlight.delete(`repo:${rk}`);
+    releaseInFlight(`repo:${rk}`, lock);
   }
 }
 
@@ -250,19 +305,19 @@ async function ensureRestBaseline(rec, root, on, summary, extraPaths = []) {
   if (rec.restBaseline && rec.restBaseline.sig === summary.sig && repoKey(rec.restBaseline.root, rec.restBaseline.on) === rk) {
     if (!summary.isNonGit) {
       if ((summary.files?.length ?? 0) === 0) return rec.restBaseline;
-      if (Date.now() - (rec.restBaseline.at ?? 0) < 2500) return rec.restBaseline;
+      if (isFresh(rec.restBaseline.at, 2500)) return rec.restBaseline;
       const drifted = await G.baselineHasFileDrift(rec.restBaseline, summary).catch(() => false);
       if (!drifted) {
         rec.restBaseline.at = Date.now();
         return rec.restBaseline;
       }
-    } else if (Date.now() - (rec.restBaseline.at ?? 0) < 2500) {
+    } else if (isFresh(rec.restBaseline.at, 2500)) {
       return rec.restBaseline;
     }
   }
   const key = `base:${rec.address}`;
-  if (store.inFlight.has(key)) return rec.restBaseline;
-  store.inFlight.add(key);
+  const lock = acquireInFlight(key);
+  if (!lock) return rec.restBaseline;
   try {
     if (summary.isNonGit) {
       const b = await F.captureFolderBaseline(root, on, extraPaths);
@@ -275,7 +330,7 @@ async function ensureRestBaseline(rec, root, on, summary, extraPaths = []) {
   } catch {
     return rec.restBaseline;
   } finally {
-    store.inFlight.delete(key);
+    releaseInFlight(key, lock);
   }
 }
 
@@ -294,8 +349,8 @@ async function refreshAgentExternal(rec, root, on, summary, openCodeEdits = [], 
 async function updateRequestDelta(req, summary, candidatePaths = [], openCodeEdits = [], rec = null) {
   if (!req?.baseline || !summary) return;
   const k = `delta:${req.id}`;
-  if (store.inFlight.has(k)) return;
-  store.inFlight.add(k);
+  const lock = acquireInFlight(k);
+  if (!lock) return;
   try {
     const sinceTs = Math.max(0, (req.startedAt ?? 0) - 2500);
     const untilTs = req.endedAt ? req.endedAt + 2500 : Infinity;
@@ -342,7 +397,7 @@ async function updateRequestDelta(req, summary, candidatePaths = [], openCodeEdi
     const nextSig = `${req.files.length}:${req.totalAdd}:${req.totalDel}:${req.headAfter ?? ""}`;
     if (prevSig !== nextSig) bump();
   } finally {
-    store.inFlight.delete(k);
+    releaseInFlight(k, lock);
   }
 }
 
@@ -414,6 +469,10 @@ export function dismissCheckpoint(targetKey, reqId) {
 }
 
 export async function forceRefreshAll() {
+  if (store.tickingToken !== null && !isFresh(store.tickingAt, STALE_TICK_MS)) {
+    store.tickingToken = null;
+    store.inFlight.clear();
+  }
   const seenRepos = new Map();
   const agentPaths = new Map();
   const agentOcEdits = new Map();
@@ -473,20 +532,32 @@ export async function forceRefreshAll() {
 export async function tickTracker(ownerToken, allowHidden = false) {
   if (store.owner !== ownerToken) return;
   if (!allowHidden && window()?.visible === false) return;
-  if (store.ticking) {
-    store.pendingTick = true;
-    return;
+  if (store.tickingToken !== null) {
+    if (isFresh(store.tickingAt, STALE_TICK_MS)) {
+      store.pendingTick = true;
+      return;
+    }
+    // Recover from a tick stalled across macOS sleep/wake or a cancelled task.
+    store.lastError = "tracker watchdog: recovered from stalled tick";
+    store.tickingToken = null;
+    store.inFlight.clear();
   }
-  store.ticking = true;
+  const runId = Symbol("tick");
+  store.tickingToken = runId;
+  store.tickingAt = Date.now();
   try {
     do {
       store.pendingTick = false;
+      store.tickingAt = Date.now();
       await tickTrackerInner(ownerToken);
-    } while (store.pendingTick && store.owner === ownerToken);
+    } while (store.pendingTick && store.owner === ownerToken && store.tickingToken === runId);
   } catch (e) {
     store.lastError = String(e?.message ?? e);
   } finally {
-    store.ticking = false;
+    if (store.tickingToken === runId) {
+      store.tickingToken = null;
+      store.lastTickAt = Date.now();
+    }
   }
 }
 
@@ -515,15 +586,22 @@ async function tickTrackerInner(ownerToken) {
     }
     if (!root) {
       rec.status = a.status;
+      store.notedWorkStarts.delete(a.address);
       continue;
     }
 
     const rk = repoKey(root, loc.on);
     const detected = F.extractEditedPathsFromTerminal(a.address, loc.cwd);
+    const noted = store.notedWorkStarts.get(a.address);
     const startingWork = a.status === "working" && rec.status !== "working";
+    const restartedWork =
+      a.status === "working" &&
+      rec.status === "working" &&
+      Boolean(rec.activeReq && !rec.activeReq.manual && a.since && rec.activeReq.startedAt && a.since > rec.activeReq.startedAt + 1000);
     const finishing = rec.status === "working" && a.status !== "working";
+    const fastFinished = Boolean(noted && a.status !== "working" && rec.status !== "working");
     const ocEdits = isOpenCodeAgent(a)
-      ? await F.queryOpenCodeSessionEdits(loc.cwd, agentDisplayTitle(a), loc.on, forceFromGit || finishing)
+      ? await F.queryOpenCodeSessionEdits(loc.cwd, agentDisplayTitle(a), loc.on, forceFromGit || finishing || fastFinished)
       : [];
     agentPaths.set(a.address, detected);
     agentOcEdits.set(a.address, ocEdits);
@@ -536,7 +614,7 @@ async function tickTrackerInner(ownerToken) {
       root,
       on: loc.on,
       hasWorking: (prevSeen?.hasWorking ?? false) || a.status === "working" || !!rec.activeReq?.live,
-      needsFresh: (prevSeen?.needsFresh ?? false) || startingWork || finishing,
+      needsFresh: (prevSeen?.needsFresh ?? false) || startingWork || restartedWork || finishing || fastFinished,
       isActive: (prevSeen?.isActive ?? false) || a.focused,
       paths,
       ocEdits: combinedOc,
@@ -565,7 +643,7 @@ async function tickTrackerInner(ownerToken) {
   await Promise.all(
     Array.from(seenRepos.entries()).map(async ([rk, info]) => {
       const cur = store.repos.get(rk);
-      const age = cur ? now - cur.at : Infinity;
+      const age = cur && now >= cur.at ? now - cur.at : Infinity;
       const interval = info.hasWorking ? 2400 : info.isActive ? 2000 : 10000;
       const mustForce = forceFromGit || info.needsFresh;
       if (mustForce || age >= interval) {
@@ -591,8 +669,15 @@ async function tickTrackerInner(ownerToken) {
     const nextStatus = a.status;
     rec.status = nextStatus;
 
-    // Transition INTO working -> open a new automatic Request!
-    if (nextStatus === "working" && prevStatus !== "working") {
+    const noted = store.notedWorkStarts.get(a.address);
+    const restartedWork =
+      nextStatus === "working" &&
+      prevStatus === "working" &&
+      Boolean(rec.activeReq && !rec.activeReq.manual && a.since && rec.activeReq.startedAt && a.since > rec.activeReq.startedAt + 1000);
+
+    // Transition INTO working (or back-to-back working turn) -> open a new automatic Request!
+    if ((nextStatus === "working" && prevStatus !== "working") || restartedWork) {
+      store.notedWorkStarts.delete(a.address);
       if (rec.activeReq) {
         await updateRequestDelta(rec.activeReq, summary, detected, ocEdits, rec);
         rec.activeReq.endedAt = now;
@@ -605,13 +690,13 @@ async function tickTrackerInner(ownerToken) {
       }
       const rk = repoKey(root, loc.on);
       const workingForMs = a.since ? Math.max(0, tickStart - a.since) : 0;
-      // When caught right at prompt submission (< 2s), always capture a fresh baseline
-      // so any manual edits made before asking the agent are excluded from this request.
+      // When caught right at prompt submission (< 2s), capture a fresh baseline so
+      // manual edits made right before prompting are excluded. When caught late (>= 2s),
+      // always reuse the warm restBaseline even if the agent already edited files.
       const canReuseRest =
         workingForMs >= 2000 &&
         rec.restBaseline &&
-        repoKey(rec.restBaseline.root, rec.restBaseline.on) === rk &&
-        rec.restBaseline.sig === summary.sig;
+        repoKey(rec.restBaseline.root, rec.restBaseline.on) === rk;
       const baseline = canReuseRest
         ? rec.restBaseline
         : summary.isNonGit
@@ -641,6 +726,57 @@ async function tickTrackerInner(ownerToken) {
       bump();
       await updateRequestDelta(rec.activeReq, summary, detected, ocEdits, rec);
       continue;
+    }
+
+    // Fast request started & finished between two ticks (observed by Topbar.render).
+    if (noted && nextStatus !== "working" && prevStatus !== "working") {
+      store.notedWorkStarts.delete(a.address);
+      const rk = repoKey(root, loc.on);
+      if (rec.activeReq) {
+        await updateRequestDelta(rec.activeReq, summary, detected, ocEdits, rec);
+        rec.activeReq.endedAt = now;
+        rec.activeReq.live = false;
+        if (rec.activeReq.files.length > 0 || !rec.activeReq.manual) {
+          rec.history.unshift(rec.activeReq);
+          trimHistory(rec);
+        }
+        rec.activeReq = null;
+      }
+      const baseline =
+        rec.restBaseline && repoKey(rec.restBaseline.root, rec.restBaseline.on) === rk
+          ? rec.restBaseline
+          : null;
+      if (baseline) {
+        rec.seq += 1;
+        const req = {
+          id: `req-${++store.reqCounter}`,
+          num: rec.seq,
+          address: a.address,
+          title: agentDisplayTitle(a),
+          root,
+          on: loc.on,
+          branch: summary.branch,
+          startedAt: noted.since ?? noted.at,
+          endedAt: now,
+          updatedAt: now,
+          live: false,
+          manual: false,
+          finalStatus: nextStatus,
+          baseline,
+          files: [],
+          totalAdd: 0,
+          totalDel: 0,
+          headAfter: summary.oid,
+        };
+        await updateRequestDelta(req, summary, detected, ocEdits, rec);
+        rec.history.unshift(req);
+        trimHistory(rec);
+        rec.restBaseline = summary.isNonGit
+          ? await F.captureFolderBaseline(root, loc.on, detected)
+          : await G.captureBaseline(root, loc.on, summary);
+        bump();
+        continue;
+      }
     }
 
     // Continuing while working (or manual checkpoint) -> live-update delta!
