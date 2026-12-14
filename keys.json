@@ -87,6 +87,7 @@
   "layout:gruvbox-cockpit": {
     "cmd-i": "cockpit.toggle-changes",
     "cmd-shift-j": "cockpit.toggle-tickets",
+    "cmd-shift-m": "cockpit.toggle-git",
     "cmd-b": "layout.toggle:sidebar",
     "cmd-o": "cockpit.open-folder",
     "cmd-shift-r": "cockpit.view-request",

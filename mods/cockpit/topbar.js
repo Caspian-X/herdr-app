@@ -30,6 +30,7 @@ import {
   RANK,
 } from "./helpers.js";
 import { jiraStore } from "./jira.js";
+import { getActiveMyMrCount } from "./gitlab.js";
 import {
   takeTrackerOwnership,
   releaseTrackerOwnership,
@@ -104,13 +105,19 @@ export class Topbar {
 
   command(c) {
     if (c === "open-folder") this.openFolder();
-    else if (c === "toggle-tickets" || c === "toggle-changes") {
+    else if (c === "toggle-tickets" || c === "toggle-changes" || c === "toggle-git") {
       // Guard against stale copy handling one command right after a hot reload.
       const now = Date.now();
       const prev = shared("cockpit.cmdGuard");
       if (prev && prev.c === c && now - prev.at < 200) return;
       setShared("cockpit.cmdGuard", { c, at: now });
-      toggleRightTab(c === "toggle-tickets" ? "tickets-panel" : "inspector-panel");
+      const target =
+        c === "toggle-tickets"
+          ? "tickets-panel"
+          : c === "toggle-git"
+          ? "git-panel"
+          : "inspector-panel";
+      toggleRightTab(target);
     }
   }
 
@@ -127,9 +134,10 @@ export class Topbar {
   }
 
   render(cx) {
-    // Subscribe to tracker & Jira revisions.
+    // Subscribe to tracker, Jira, and Git revisions.
     shared("cockpit.rev");
     shared("cockpit.jiraRev");
+    shared("cockpit.gitRev");
     const t = theme();
     const w = window();
     const spList = spaces();
@@ -369,10 +377,11 @@ export class Topbar {
     const doneCount = urgentAgents.filter((a) => a.status === "done").length;
     const topUrgent = urgentAgents[0] ?? null;
 
-    // 4. Right Drawer Tabs: Changes Inspector vs Tickets (mutually exclusive)
+    // 4. Right Drawer Tabs: Changes Inspector vs Tickets vs Git (mutually exclusive)
     const rightActive = activeRightTab();
     const changesOpen = rightActive === "inspector-panel";
     const ticketsOpen = rightActive === "tickets-panel";
+    const gitOpen = rightActive === "git-panel";
     const target = activeTarget();
     const targetRoot = target ? getRootFor(target.cwd, target.on) : null;
     const targetRepo = targetRoot ? getRepo(targetRoot, target.on) : null;
@@ -385,6 +394,7 @@ export class Topbar {
     const changeAdd = targetReq?.files?.length ? targetReq.totalAdd : (targetRepo?.totalAdd ?? 0) + extAdd;
     const changeDel = targetReq?.files?.length ? targetReq.totalDel : (targetRepo?.totalDel ?? 0) + extDel;
     const ticketCount = jiraStore.tabs.my.items.length;
+    const mrCount = getActiveMyMrCount();
 
     return h_flex()
       .id("cockpit-topbar")
@@ -582,6 +592,47 @@ export class Topbar {
                 .font_semibold()
                 .text_color(t.accent)
                 .child(String(ticketCount))
+            )
+          )
+      )
+      .child(
+        h_flex()
+          .id("toggle-git-btn")
+          .h(26)
+          .px(9)
+          .gap(6)
+          .flex_none()
+          .items_center()
+          .rounded(6)
+          .cursor_pointer()
+          .bg(gitOpen ? t.selected : t.surface)
+          .border_1()
+          .border_color(gitOpen ? "#504945" : t.border)
+          .hover((s) => s.bg(t.raised))
+          .on_mouse_down("left", stop)
+          .on_click(() => toggleRightTab("git-panel"))
+          .tooltip("Toggle Git Merge Requests Drawer (⇧⌘M)")
+          .child(svg(I("git-mr")).size(13).text_color(gitOpen ? t.accent : t.muted))
+          .child(
+            div()
+              .text_size(11.5)
+              .font_medium()
+              .text_color(gitOpen ? t.foreground : t.muted)
+              .child("Git")
+          )
+          .when(mrCount > 0, (el) =>
+            el.child(
+              div()
+                .px(5)
+                .h(16)
+                .flex()
+                .items_center()
+                .rounded(4)
+                .bg("#1d2021")
+                .text_size(10.5)
+                .font_semibold()
+                .text_color(t.accent)
+                .child(String(mrCount))
             )
           )
       )

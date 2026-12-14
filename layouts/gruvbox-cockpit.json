@@ -175,6 +175,11 @@
                   "id": "tickets-panel",
                   "type": "block",
                   "content": { "mod": "cockpit", "props": { "part": "tickets" } }
+                },
+                {
+                  "id": "git-panel",
+                  "type": "block",
+                  "content": { "mod": "cockpit", "props": { "part": "git" } }
                 }
               ]
             }

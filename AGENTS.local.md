@@ -45,10 +45,22 @@ Agent-first cockpit in Gruvbox Dark Hard (`themes/gruvbox-obsidian.json`, `#1416
 framing `#1d2021` rounded sheets).
 
 - Single mod `mods/cockpit/` dispatching on `props.part` (`topbar`, `agents`, `inspector`, `tickets`,
-  `ticketfilter`, `ticketeditor`, `pane`, `status`, `newmenu`, `agentmenu`, `confirm`, `repomenu`).
+  `ticketfilter`, `ticketeditor`, `git`, `gitsourcemenu`, `mrviewer`, `pane`, `status`, `newmenu`, `agentmenu`, `confirm`, `repomenu`).
 - Right drawer (`inspector` column) holds a mutually-exclusive `stack` (`right-stack`) switching between
-  `inspector-panel` (Changes) and `tickets-panel` (Jira Tickets) via topbar pills (`toggleRightTab` /
-  `openRightTab` in `helpers.js`). Clicking either tab closes the other; clicking the active tab hides the drawer.
+  `inspector-panel` (Changes), `tickets-panel` (Jira Tickets), and `git-panel` (Git Merge Requests) via
+  topbar pills (`toggleRightTab` / `openRightTab` in `helpers.js`). Clicking any tab closes the others;
+  clicking the active tab hides the drawer.
+- Git Merge Requests drawer (`gitlab.js`, `git_panel.js`, `mr_viewer.js`): powered by `glab api` CLI
+  (manual refresh + on-open/after-action fetches only; no background polling). Supports multiple saved
+  per-device Git sources (provider selector, optional alias, host/group/project URL auto-probed via
+  `projects/` vs `groups/` API) stored strictly in untracked `localStorage` (`cockpit.git.config`) +
+  `shared.json` (`cockpit.gitConfig`) with instant swapping via header `gitsourcemenu` popup or settings
+  list and per-source cached tabs (`tabsBySource`). Includes `My MRs`, `Reviews`, and `Team`/`All Mine`
+  tabs, `Open`/`Merged`/`Closed`/`All` state filter, search, cached approval enrichment, and a nearly
+  full-window draggable `kind: "window"` MR viewer (`mrviewer`, opened on double-click, 4-edge clamped)
+  with Markdown description (`TextView.markdown`), approval status + Approve/Revoke, merge readiness &
+  pipeline status, threaded discussions (Reply/Resolve/Post), and Gruvbox syntax-highlighted file diffs
+  with inline line-anchored review threads.
 - Jira Tickets drawer (`jira.js`, `tickets.js`, `ticket_editor.js`): powered by `acli` CLI (manual refresh +
   on-open/after-edit fetches only; no background polling). Per-device Board URL / board ID / project key is
   stored strictly in untracked `localStorage` (`cockpit.jira.config`) + `shared.json` (`cockpit.jiraConfig`)
@@ -98,7 +110,7 @@ framing `#1d2021` rounded sheets).
   `hc` resolve.
 - Agent cards place the vertical colored status bar just outside the left card border; pane header actions
   stay mounted (dimmed at rest, full opacity on hover) so the inline changes pill never shifts on hover.
-- Keys in `keys.json` section `layout:gruvbox-cockpit` (⌘I Changes drawer, ⇧⌘J Tickets drawer, ⌘B sidebar,
+- Keys in `keys.json` section `layout:gruvbox-cockpit` (⌘I Changes drawer, ⇧⌘J Tickets drawer, ⇧⌘M Git MR drawer, ⌘B sidebar,
   ⌘O open folder, ⇧⌘R/G/H Request/Tree/Commits views, ⇧⌘K manual baseline snapshot, ⇧⌘E wide/standard drawer).
 
 ## Config Git Repo

@@ -14,6 +14,12 @@
       "words": "jira tickets sprint issues board"
     },
     {
+      "title": "Cockpit: Toggle Git Merge Requests",
+      "command": "cockpit.toggle-git",
+      "group": "Cockpit",
+      "words": "git gitlab mr pr merge requests reviews diff"
+    },
+    {
       "title": "Cockpit: Capture Request Baseline Snapshot",
       "command": "cockpit.snapshot",
       "group": "Cockpit",

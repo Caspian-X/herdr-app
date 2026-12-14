@@ -1,5 +1,5 @@
 // Gruvbox Cockpit: unified mod dispatching on props.part
-// (topbar, agents, inspector, tickets, ticketfilter, ticketeditor, pane, status, newmenu, agentmenu, confirm, repomenu).
+// (topbar, agents, inspector, tickets, ticketfilter, ticketeditor, git, mrviewer, pane, status, newmenu, agentmenu, confirm, repomenu).
 import { View, div } from "gpui-kit";
 import { props, nextCommand, checking } from "herdr";
 import { Topbar } from "./topbar.js";
@@ -7,6 +7,8 @@ import { AgentsPanel } from "./agents.js";
 import { Inspector } from "./inspector.js";
 import { TicketsPanel, TicketFilterMenu } from "./tickets.js";
 import { TicketEditor } from "./ticket_editor.js";
+import { GitPanel, GitSourceMenu } from "./git_panel.js";
+import { MrViewer } from "./mr_viewer.js";
 import { PaneHeader } from "./pane.js";
 import { StatusBar } from "./status.js";
 import { NewMenu, AgentMenu, ConfirmDialog, RepoMenu } from "./overlays.js";
@@ -18,6 +20,9 @@ const PARTS = {
   tickets: TicketsPanel,
   ticketfilter: TicketFilterMenu,
   ticketeditor: TicketEditor,
+  git: GitPanel,
+  gitsourcemenu: GitSourceMenu,
+  mrviewer: MrViewer,
   pane: PaneHeader,
   status: StatusBar,
   newmenu: NewMenu,
