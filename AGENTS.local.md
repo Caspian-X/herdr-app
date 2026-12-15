@@ -74,6 +74,10 @@ framing `#1d2021` rounded sheets).
   30-item page) — parse with `parseJsonStream()` instead of bare `JSON.parse()`.
 - `topbar.js` drives the single read-only git + per-request snapshot tracker (`tracker.js`, `git.js`),
   publishing `cockpit.rev` when repo/request deltas change, and updates window title + macOS Dock badge.
+  Top terminal tabs are strictly manually ordered: drag-to-reorder via `on_window_mouse_move` /
+  `on_window_mouse_up` + `tab.move` (with 2px accent drop indicator), and `ensureNewTabsAtEnd()` moves
+  any newly created tab to the last position once (`knownTabsBySpace`) without ever auto-moving existing
+  tabs; `agents.js` remains auto-ordered by urgency/space.
 - Supports single git repos, depth-1 multi-repo workspaces (e.g. `services-team`), non-git folders,
   AND outside-repo system edits (`fswatch.js`: read-only OpenCode `opencode.db` `session_part` patch reader +
   shallow folder snapshots + `terminalRows` fallback for all agents). Outside-repo edits merge into request

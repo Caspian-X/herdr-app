@@ -1,7 +1,7 @@
 // Top Command Ribbon: macOS traffic lights, Space pills, Active Space Tabs,
 // Needs-You triage pill, Changes Inspector toggle, and the single tracker driver.
 import { div, svg } from "gpui-kit";
-import { h_flex } from "gpui-base";
+import { h_flex, ScrollHandle } from "gpui-base";
 import {
   spaces,
   panes,
@@ -9,6 +9,7 @@ import {
   run,
   theme,
   window,
+  settings,
   shared,
   setShared,
   pickFolder,
@@ -44,6 +45,9 @@ import {
   getAgentExternalFiles,
 } from "./tracker.js";
 
+const TAB_GAP = 3;
+const DRAG_THRESHOLD_PX = 5;
+
 export class Topbar {
   init(_p, cx) {
     this.hoverSpace = null;
@@ -52,6 +56,17 @@ export class Topbar {
     this.lastBadge = null;
     this.agentStatuses = new Map();
     this.agentSinces = new Map();
+    this.knownTabsBySpace = new Map();
+    for (const sp of spaces()) {
+      if (sp.tabs?.length) {
+        this.knownTabsBySpace.set(sp.id, new Set(sp.tabs.map((tb) => tb.id)));
+      }
+    }
+    this.tabDrag = null;
+    this.tabWidths = new Map();
+    this.lastVisibleTabs = [];
+    this.lastActiveTabId = null;
+    this.tabsScroll = ScrollHandle.new();
     this.token = Symbol("cockpit-tracker");
     this.pollTask = null;
     this.lastTimerAt = 0;
@@ -64,6 +79,109 @@ export class Topbar {
       await tickTracker(this.token, true);
     });
     this.startPolling(cx);
+  }
+
+  // Ensure brand-new tabs always land at the end of their space without ever
+  // moving existing tabs automatically.
+  ensureNewTabsAtEnd(spList) {
+    const liveSpaces = new Set();
+    for (const sp of spList) {
+      liveSpaces.add(sp.id);
+      const spTabs = sp.tabs ?? [];
+      if (spTabs.length === 0) continue;
+      const known = this.knownTabsBySpace.get(sp.id);
+      if (!known) {
+        this.knownTabsBySpace.set(sp.id, new Set(spTabs.map((tb) => tb.id)));
+        continue;
+      }
+      const order = spTabs.map((tb) => tb.id);
+      const newTabs = spTabs.filter((tb) => !known.has(tb.id));
+      for (const tb of newTabs) known.add(tb.id);
+      // Prune closed tabs from this space's known set.
+      const liveSet = new Set(order);
+      for (const id of [...known]) {
+        if (!liveSet.has(id)) known.delete(id);
+      }
+      // Move any newly created tab that Herdr inserted before the end to the last position.
+      for (const tb of newTabs) {
+        const curIdx = order.indexOf(tb.id);
+        if (curIdx >= 0 && curIdx < order.length - 1) {
+          run("tab.move", { id: tb.id, index: order.length });
+          order.splice(curIdx, 1);
+          order.push(tb.id);
+        }
+      }
+    }
+    for (const spId of [...this.knownTabsBySpace.keys()]) {
+      if (!liveSpaces.has(spId)) this.knownTabsBySpace.delete(spId);
+    }
+  }
+
+  computeDropSlot(localXWindowPx) {
+    const vis = this.lastVisibleTabs;
+    if (!vis.length) return 0;
+    const zoom = settings()?.zoom || 1;
+    const scrollX = this.tabsScroll?.offset?.()?.x ?? 0;
+    const contentX = localXWindowPx / zoom + scrollX;
+    let x = 0;
+    for (let i = 0; i < vis.length; i++) {
+      const w = this.tabWidths.get(vis[i].id) ?? 110;
+      if (contentX < x + w / 2) return i;
+      x += w + TAB_GAP;
+    }
+    return vis.length;
+  }
+
+  handleTabDragMove(e, cx) {
+    const drag = this.tabDrag;
+    if (!drag) return;
+    if (e.pressed_button !== "left") {
+      this.tabDrag = null;
+      cx.notify();
+      return;
+    }
+    const dx = (e.position?.x ?? drag.startX) - drag.startX;
+    const dy = (e.position?.y ?? drag.startY) - drag.startY;
+    let changed = false;
+    if (!drag.active) {
+      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+      drag.active = true;
+      changed = true;
+    }
+    if (e.local_position) {
+      const slot = this.computeDropSlot(e.local_position.x);
+      if (slot !== drag.targetIndex) {
+        drag.targetIndex = slot;
+        changed = true;
+      }
+    }
+    if (changed) cx.notify();
+  }
+
+  handleTabDragUp(e, cx) {
+    const drag = this.tabDrag;
+    if (!drag) return;
+    this.tabDrag = null;
+    const active = spaces().find((s) => s.active);
+    if (active && active.id === drag.spaceId) {
+      const allTabs = active.tabs ?? [];
+      const visTabs = allTabs.filter((tb) => !tb.settled);
+      if (!drag.active) {
+        run("tab.select", { id: drag.id });
+      } else {
+        const slot = e?.local_position ? this.computeDropSlot(e.local_position.x) : drag.targetIndex;
+        const fromVisIdx = visTabs.findIndex((tb) => tb.id === drag.id);
+        if (fromVisIdx !== -1 && slot !== null && slot !== fromVisIdx && slot !== fromVisIdx + 1) {
+          const destVisIdx = fromVisIdx < slot ? slot - 1 : slot;
+          const targetTab = visTabs[destVisIdx];
+          const targetAllIdx = targetTab ? allTabs.findIndex((tb) => tb.id === targetTab.id) : -1;
+          if (targetAllIdx !== -1) {
+            run("tab.move", { id: drag.id, index: targetAllIdx + 1 });
+          }
+        }
+      }
+    }
+    cx.notify();
   }
 
   startPolling(cx) {
@@ -148,6 +266,7 @@ export class Topbar {
     // Immediately tick tracker when any agent enters/leaves "working",
     // when the window becomes visible again (e.g. after macOS sleep), or if polling stalled.
     if (!checking()) {
+      this.ensureNewTabsAtEnd(spList);
       const visible = w?.visible !== false;
       const becameVisible = visible && !this.wasVisible;
       this.wasVisible = visible;
@@ -287,13 +406,43 @@ export class Topbar {
         );
     });
 
-    // 2. Active Space Tabs
+    // 2. Active Space Tabs (manual order, drag-to-reorder, new tabs appended at end)
     const leads = leadPanes(paneList);
     const tabs = (active?.tabs ?? []).filter((tb) => !tb.settled);
-    const tabPills = tabs.map((tb) => {
+    this.lastVisibleTabs = tabs;
+    const visTabIds = new Set(tabs.map((tb) => tb.id));
+    for (const id of [...this.tabWidths.keys()]) {
+      if (!visTabIds.has(id)) this.tabWidths.delete(id);
+    }
+    if (this.tabDrag && (this.tabDrag.spaceId !== active?.id || !visTabIds.has(this.tabDrag.id))) {
+      this.tabDrag = null;
+    }
+    const activeTabIdx = tabs.findIndex((tb) => tb.active);
+    const activeTabId = activeTabIdx >= 0 ? tabs[activeTabIdx].id : null;
+    if (activeTabId !== this.lastActiveTabId) {
+      this.lastActiveTabId = activeTabId;
+      if (activeTabIdx >= 0 && !this.tabDrag?.active) {
+        this.tabsScroll.scroll_to_item(activeTabIdx);
+      }
+    }
+    const draggingTab = this.tabDrag?.active ? this.tabDrag : null;
+    const dragFromIdx = draggingTab ? tabs.findIndex((tb) => tb.id === draggingTab.id) : -1;
+    const dropSlot =
+      draggingTab &&
+      dragFromIdx !== -1 &&
+      draggingTab.targetIndex !== null &&
+      draggingTab.targetIndex !== dragFromIdx &&
+      draggingTab.targetIndex !== dragFromIdx + 1
+        ? draggingTab.targetIndex
+        : null;
+
+    const tabPills = tabs.map((tb, idx) => {
       const lead = leads.get(tb.id);
       const name = tabLabel(tb, lead);
-      const hov = this.hoverTab === tb.id;
+      const hov = !draggingTab && this.hoverTab === tb.id;
+      const isDragged = draggingTab?.id === tb.id;
+      const dropBefore = dropSlot === idx;
+      const dropAfter = idx === tabs.length - 1 && dropSlot === tabs.length;
       const st = tb.status;
       const stMark =
         st === "working"
@@ -314,11 +463,32 @@ export class Topbar {
         .relative()
         .items_center()
         .rounded(6)
-        .cursor_pointer()
+        .when(!draggingTab, (e) => e.cursor_pointer())
+        .when(Boolean(draggingTab), (e) => e.cursor_grabbing())
         .bg(tb.active ? t.surface : "#00000000")
-        .when(tb.active, (e) => e.border_1().border_color(t.border))
-        .when(!tb.active, (e) => e.hover((el) => el.bg(t.hover)))
-        .on_mouse_down("left", stop)
+        .when(tb.active && !isDragged, (e) => e.border_1().border_color(t.border))
+        .when(isDragged, (e) => e.opacity(0.45).border_1().border_color(t.accent))
+        .when(!tb.active && !draggingTab, (e) => e.hover((el) => el.bg(t.hover)))
+        .on_size_change((size) => {
+          const z = settings()?.zoom || 1;
+          if (size?.width > 0) this.tabWidths.set(tb.id, size.width / z);
+        })
+        .on_mouse_down("left", (e, cx) => {
+          cx.stop_propagation();
+          if (e.click_count >= 2) {
+            this.tabDrag = null;
+            run("tab.rename", { id: tb.id });
+            return;
+          }
+          this.tabDrag = {
+            id: tb.id,
+            spaceId: active?.id ?? null,
+            startX: e.position?.x ?? 0,
+            startY: e.position?.y ?? 0,
+            active: false,
+            targetIndex: idx,
+          };
+        })
         .on_mouse_down("middle", (_e, cx) => {
           cx.stop_propagation();
           run("tab.close", { id: tb.id });
@@ -327,10 +497,30 @@ export class Topbar {
           this.hoverTab = h ? tb.id : this.hoverTab === tb.id ? null : this.hoverTab;
           cx.notify();
         })
-        .on_click((e) => {
-          if (e.click_count > 1) run("tab.rename", { id: tb.id });
-          else run("tab.select", { id: tb.id });
-        })
+        .when(dropBefore, (e) =>
+          e.child(
+            div()
+              .absolute()
+              .left(idx === 0 ? 0 : -2)
+              .top(2)
+              .bottom(2)
+              .w(2)
+              .rounded(1)
+              .bg(t.accent)
+          )
+        )
+        .when(dropAfter, (e) =>
+          e.child(
+            div()
+              .absolute()
+              .right(-2)
+              .top(2)
+              .bottom(2)
+              .w(2)
+              .rounded(1)
+              .bg(t.accent)
+          )
+        )
         .child(progIcon(lead?.program, 12, tb.active ? t.accent : t.dim))
         .child(
           div()
@@ -443,9 +633,13 @@ export class Topbar {
           .id("tabs-cluster")
           .flex_1()
           .min_w(0)
-          .gap(3)
+          .gap(TAB_GAP)
           .items_center()
           .overflow_x_scroll()
+          .track_scroll(this.tabsScroll)
+          .when(Boolean(draggingTab), (e) => e.cursor_grabbing())
+          .on_window_mouse_move((e, cx) => this.handleTabDragMove(e, cx))
+          .on_window_mouse_up("left", (e, cx) => this.handleTabDragUp(e, cx))
           .children(tabPills)
           .child(
             h_flex()
