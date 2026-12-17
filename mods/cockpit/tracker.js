@@ -19,6 +19,7 @@ export const store = {
   nonGitFiles: new Map(),   // `${on ?? ""}::${root}` -> Map<absPath, fileSnap>
   nonGitBase: new Map(),    // `${on ?? ""}::${root}` -> initial folder baseline
   agents: new Map(),        // address -> { status, seq, activeReq, history: [], restBaseline, externalMap, externalFiles, externalSig }
+  prompts: new Map(),       // address -> { sessionId, title, prompts: [{ id, seq, at, text }], sig }
   inFlight: new Map(),      // dedup async work per key: key -> { tok, at }
   notedWorkStarts: new Map(), // address -> { at, since } observed by Topbar.render
   reqCounter: 0,
@@ -101,10 +102,71 @@ export function getAgentExternalFiles(address) {
   return store.agents.get(address)?.externalFiles ?? [];
 }
 
+export function getAgentPrompts(address) {
+  if (!address) return [];
+  return store.prompts.get(address)?.prompts ?? [];
+}
+
+export function getLastUserRequest(address) {
+  return getAgentPrompts(address)[0] ?? null;
+}
+
 function isOpenCodeAgent(a) {
   const k = (a?.program?.key || a?.app || "").toLowerCase();
   const n = (a?.program?.name || "").toLowerCase();
   return k.includes("opencode") || n.includes("opencode");
+}
+
+async function refreshAgentPrompts(list, forceSet = null) {
+  const live = new Set();
+  const ocAgents = [];
+  for (const a of list) {
+    live.add(a.address);
+    if (isOpenCodeAgent(a)) {
+      const loc = agentLocation(a);
+      if (!loc.on) {
+        const title = agentDisplayTitle(a);
+        ocAgents.push({ a, loc, title, generic: F.isGenericAgentTitle(title) });
+      }
+    }
+  }
+
+  let changed = false;
+  for (const addr of [...store.prompts.keys()]) {
+    if (!live.has(addr)) {
+      store.prompts.delete(addr);
+      changed = true;
+    }
+  }
+
+  if (ocAgents.length) {
+    // Two-pass session resolution: titled tabs claim their exact sessions first so
+    // generic/fresh tabs in the same directory never collide with them.
+    const claimedIds = new Set();
+    const ordered = [...ocAgents.filter((x) => !x.generic), ...ocAgents.filter((x) => x.generic)];
+    for (const item of ordered) {
+      const force = forceSet === true || (forceSet instanceof Set && forceSet.has(item.a.address));
+      const res = await F.queryOpenCodeUserPrompts(item.loc.cwd, item.title, item.loc.on, force, {
+        excludeIds: item.generic ? claimedIds : null,
+        isWorking: item.a.status === "working",
+      });
+      if (res?.sessionId) claimedIds.add(res.sessionId);
+      const prompts = res?.prompts ?? [];
+      const sig = `${res?.sessionId ?? ""}:${prompts[0]?.id ?? ""}:${prompts.length}`;
+      const prev = store.prompts.get(item.a.address);
+      if (!prev || prev.sig !== sig) {
+        store.prompts.set(item.a.address, {
+          sessionId: res?.sessionId ?? null,
+          title: res?.title ?? "",
+          prompts,
+          sig,
+        });
+        changed = true;
+      }
+    }
+  }
+
+  if (changed) bump();
 }
 
 function bump() {
@@ -477,6 +539,7 @@ export async function forceRefreshAll() {
   const agentPaths = new Map();
   const agentOcEdits = new Map();
   const list = agents();
+  await refreshAgentPrompts(list, true);
   for (const a of list) {
     const loc = agentLocation(a);
     const root = await resolveRoot(loc.cwd, loc.on);
@@ -574,6 +637,7 @@ async function tickTrackerInner(ownerToken) {
   const seenRepos = new Map(); // rk -> { root, on, hasWorking, needsFresh, isActive, paths: Set, ocEdits: [] }
   const agentPaths = new Map(); // address -> string[]
   const agentOcEdits = new Map(); // address -> Array
+  const promptForceSet = new Set();
 
   // 1. Collect all agent repos + track status transitions!
   for (const a of list) {
@@ -584,14 +648,6 @@ async function tickTrackerInner(ownerToken) {
       rec = { address: a.address, status: null, activeReq: null, history: [], restBaseline: null, seq: 0, externalMap: new Map(), externalFiles: [], externalSig: "" };
       store.agents.set(a.address, rec);
     }
-    if (!root) {
-      rec.status = a.status;
-      store.notedWorkStarts.delete(a.address);
-      continue;
-    }
-
-    const rk = repoKey(root, loc.on);
-    const detected = F.extractEditedPathsFromTerminal(a.address, loc.cwd);
     const noted = store.notedWorkStarts.get(a.address);
     const startingWork = a.status === "working" && rec.status !== "working";
     const restartedWork =
@@ -600,6 +656,17 @@ async function tickTrackerInner(ownerToken) {
       Boolean(rec.activeReq && !rec.activeReq.manual && a.since && rec.activeReq.startedAt && a.since > rec.activeReq.startedAt + 1000);
     const finishing = rec.status === "working" && a.status !== "working";
     const fastFinished = Boolean(noted && a.status !== "working" && rec.status !== "working");
+    if (forceFromGit || startingWork || restartedWork || finishing || fastFinished) {
+      promptForceSet.add(a.address);
+    }
+    if (!root) {
+      rec.status = a.status;
+      store.notedWorkStarts.delete(a.address);
+      continue;
+    }
+
+    const rk = repoKey(root, loc.on);
+    const detected = F.extractEditedPathsFromTerminal(a.address, loc.cwd);
     const ocEdits = isOpenCodeAgent(a)
       ? await F.queryOpenCodeSessionEdits(loc.cwd, agentDisplayTitle(a), loc.on, forceFromGit || finishing || fastFinished)
       : [];
@@ -620,6 +687,8 @@ async function tickTrackerInner(ownerToken) {
       ocEdits: combinedOc,
     });
   }
+
+  await refreshAgentPrompts(list, promptForceSet);
 
   // Also include the active space's repo even if no agent runs there.
   const sp = activeSpaces.find((s) => s.active);

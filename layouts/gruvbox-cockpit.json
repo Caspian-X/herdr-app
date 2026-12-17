@@ -120,13 +120,19 @@
         },
         {
           "id": "workspace",
-          "type": "row",
+          "type": "column",
           "size": { "weight": 3 },
           "min": 320,
           "resizable": false,
           "background": "background",
           "corners": { "radii": [10, 10, 10, 10], "outside": "chrome" },
           "children": [
+            {
+              "id": "workspace-header",
+              "type": "block",
+              "size": { "px": 30 },
+              "content": { "mod": "cockpit", "props": { "part": "workspaceheader" } }
+            },
             {
               "id": "main",
               "type": "block",
@@ -140,7 +146,7 @@
                   "focus": { "width": 1, "color": "accent" },
                   "focus_lone": false,
                   "veil": 0.14,
-                  "lone": true,
+                  "lone": false,
                   "header": {
                     "content": { "mod": "cockpit", "props": { "part": "pane" } },
                     "program_background": true,

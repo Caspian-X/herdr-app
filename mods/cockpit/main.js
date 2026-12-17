@@ -10,6 +10,7 @@ import { TicketEditor } from "./ticket_editor.js";
 import { GitPanel, GitSourceMenu } from "./git_panel.js";
 import { MrViewer } from "./mr_viewer.js";
 import { PaneHeader } from "./pane.js";
+import { WorkspaceHeader } from "./workspace_header.js";
 import { StatusBar } from "./status.js";
 import { NewMenu, AgentMenu, ConfirmDialog, RepoMenu } from "./overlays.js";
 
@@ -24,6 +25,7 @@ const PARTS = {
   gitsourcemenu: GitSourceMenu,
   mrviewer: MrViewer,
   pane: PaneHeader,
+  workspaceheader: WorkspaceHeader,
   status: StatusBar,
   newmenu: NewMenu,
   agentmenu: AgentMenu,

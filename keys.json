@@ -94,6 +94,7 @@
     "cmd-shift-g": "cockpit.view-tree",
     "cmd-shift-h": "cockpit.view-commits",
     "cmd-shift-k": "cockpit.snapshot",
-    "cmd-shift-e": "cockpit.expand-inspector"
+    "cmd-shift-e": "cockpit.expand-inspector",
+    "cmd-shift-u": "cockpit.toggle-request"
   }
 }

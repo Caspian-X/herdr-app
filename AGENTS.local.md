@@ -45,7 +45,16 @@ Agent-first cockpit in Gruvbox Dark Hard (`themes/gruvbox-obsidian.json`, `#1416
 framing `#1d2021` rounded sheets).
 
 - Single mod `mods/cockpit/` dispatching on `props.part` (`topbar`, `agents`, `inspector`, `tickets`,
-  `ticketfilter`, `ticketeditor`, `git`, `gitsourcemenu`, `mrviewer`, `pane`, `status`, `newmenu`, `agentmenu`, `confirm`, `repomenu`).
+  `ticketfilter`, `ticketeditor`, `git`, `gitsourcemenu`, `mrviewer`, `pane`, `workspaceheader`, `status`,
+  `newmenu`, `agentmenu`, `confirm`, `repomenu`).
+- Workspace sticky request header (`workspace_header.js`, `pane.js`, `fswatch.js`, `tracker.js`): `workspace`
+  is a `column` with `workspace-header` above `main` (`pane.lone: false` so lone panes render their 30px
+  pane bar inside `workspace-header` with zero duplication, while split panes keep per-pane `pane.js`
+  headers). Reads exact user-initiated requests from local OpenCode `opencode.db` (`session_message` where
+  `type = 'user'`, `parent_id IS NULL`, two-pass claimed-session matching so same-directory OpenCode tabs
+  never collide). Shows a 28px single-line sticky bar by default (auto-hides to 0px when no request exists),
+  expands inline via `layout.resize` (`68–182px` scrollable card with copy + `‹ 1/N ›` session prompt
+  history stepper), and supports tucking into a compact pane-header `Request` pill (`cockpit.requestBar.tucked`).
 - Right drawer (`inspector` column) holds a mutually-exclusive `stack` (`right-stack`) switching between
   `inspector-panel` (Changes), `tickets-panel` (Jira Tickets), and `git-panel` (Git Merge Requests) via
   topbar pills (`toggleRightTab` / `openRightTab` in `helpers.js`). Clicking any tab closes the others;
@@ -115,7 +124,8 @@ framing `#1d2021` rounded sheets).
 - Agent cards place the vertical colored status bar just outside the left card border; pane header actions
   stay mounted (dimmed at rest, full opacity on hover) so the inline changes pill never shifts on hover.
 - Keys in `keys.json` section `layout:gruvbox-cockpit` (⌘I Changes drawer, ⇧⌘J Tickets drawer, ⇧⌘M Git MR drawer, ⌘B sidebar,
-  ⌘O open folder, ⇧⌘R/G/H Request/Tree/Commits views, ⇧⌘K manual baseline snapshot, ⇧⌘E wide/standard drawer).
+  ⌘O open folder, ⇧⌘R/G/H Request/Tree/Commits views, ⇧⌘K manual baseline snapshot, ⇧⌘E wide/standard drawer,
+  ⇧⌘U expand/collapse sticky request header).
 
 ## Config Git Repo
 

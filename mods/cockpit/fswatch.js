@@ -190,9 +190,10 @@ export function extractEditedPathsFromTerminal(address, cwd) {
   return found.slice(-40);
 }
 
-// --- OpenCode SQLite Session Edit Reader (local only, read-only) ---
+// --- OpenCode SQLite Session Reader (local only, read-only) ---
 const ocSessionListCache = { at: 0, sessions: [], unavailableUntil: 0 };
-const ocPartsCache = new Map(); // sessionId -> { timeUpdated, edits }
+const ocPartsCache = new Map();   // sessionId -> { timeUpdated, edits }
+const ocPromptsCache = new Map(); // sessionId -> { timeUpdated, prompts }
 
 function sqlEscape(s) {
   return String(s ?? "").replace(/'/g, "''");
@@ -202,7 +203,7 @@ function opencodeDbPath() {
   return `${home().replace(/\/+$/, "")}/.local/share/opencode/opencode.db`;
 }
 
-async function listOpenCodeSessions(force = false) {
+export async function listOpenCodeSessions(force = false) {
   const now = Date.now();
   if (now < ocSessionListCache.unavailableUntil) return [];
   if (!force && now >= ocSessionListCache.at && now - ocSessionListCache.at < 2500) return ocSessionListCache.sessions;
@@ -212,7 +213,7 @@ async function listOpenCodeSessions(force = false) {
       "-readonly",
       "-json",
       opencodeDbPath(),
-      "SELECT id, directory, title, time_updated FROM session_v2 WHERE time_archived IS NULL ORDER BY time_updated DESC LIMIT 40;",
+      "SELECT id, directory, title, time_updated FROM session_v2 WHERE time_archived IS NULL AND parent_id IS NULL ORDER BY time_updated DESC LIMIT 80;",
     ],
     { cwd: home(), timeout: 3000 }
   ).catch(() => null);
@@ -232,22 +233,94 @@ async function listOpenCodeSessions(force = false) {
   return ocSessionListCache.sessions;
 }
 
-function matchOpenCodeSession(sessions, cwd, title) {
+export function isGenericAgentTitle(title) {
+  const cleanTitle = (title || "").trim().toLowerCase();
+  return !cleanTitle || cleanTitle === "opencode" || cleanTitle === "agent" || cleanTitle === "new session";
+}
+
+export function matchOpenCodeSession(sessions, cwd, title, { excludeIds = null, allowGenericFallback = true, isWorking = false } = {}) {
   if (!sessions.length) return null;
   const cleanCwd = (cwd || "").replace(/\/+$/, "");
   const cleanTitle = (title || "").trim().toLowerCase();
-  const isGenericTitle = !cleanTitle || cleanTitle === "opencode" || cleanTitle === "agent" || cleanTitle === "new session";
+  const isGeneric = isGenericAgentTitle(title);
 
   const inDir = cleanCwd ? sessions.filter((s) => (s.directory || "").replace(/\/+$/, "") === cleanCwd) : sessions;
-  if (!isGenericTitle) {
+  if (!isGeneric) {
     const exactInDir = inDir.find((s) => (s.title || "").trim().toLowerCase() === cleanTitle);
     if (exactInDir) return exactInDir;
     const exactAny = sessions.find((s) => (s.title || "").trim().toLowerCase() === cleanTitle);
     if (exactAny) return exactAny;
-    const prefixInDir = inDir.find((s) => (s.title || "").trim().toLowerCase().startsWith(cleanTitle) || cleanTitle.startsWith((s.title || "").trim().toLowerCase()));
+    const prefixInDir = inDir.find((s) => {
+      const st = (s.title || "").trim().toLowerCase();
+      return st && (st.startsWith(cleanTitle) || cleanTitle.startsWith(st));
+    });
     if (prefixInDir) return prefixInDir;
+    const prefixAny = sessions.find((s) => {
+      const st = (s.title || "").trim().toLowerCase();
+      return st && (st.startsWith(cleanTitle) || cleanTitle.startsWith(st));
+    });
+    if (prefixAny) return prefixAny;
   }
-  return inDir[0] ?? null;
+  if (!allowGenericFallback) return null;
+  const candidates = excludeIds ? inDir.filter((s) => !excludeIds.has(s.id)) : inDir;
+  if (!candidates.length) return null;
+  if (isGeneric) {
+    const now = Date.now();
+    // Avoid attaching an old unrelated titled session to a brand-new empty OpenCode tab.
+    const untitled = candidates.find((s) => isGenericAgentTitle(s.title));
+    if (untitled) return untitled;
+    const activeRecent = candidates.find((s) => isWorking && Number(s.time_updated) > 0 && now - Number(s.time_updated) < 20_000);
+    if (activeRecent) return activeRecent;
+    return null;
+  }
+  return candidates[0] ?? null;
+}
+
+function isUserInitiatedPromptText(raw) {
+  const txt = String(raw ?? "").trim();
+  if (!txt) return false;
+  if (/^<(?:background-result|system-update|conversation-checkpoint)\b/i.test(txt)) return false;
+  return true;
+}
+
+export async function queryOpenCodeUserPrompts(cwd, title, on, force = false, opts = {}) {
+  if (on) return null;
+  const sessions = await listOpenCodeSessions(force);
+  const sess = matchOpenCodeSession(sessions, cwd, title, opts);
+  if (!sess) return null;
+
+  const cached = ocPromptsCache.get(sess.id);
+  if (!force && cached && cached.timeUpdated === sess.time_updated) {
+    return { sessionId: sess.id, title: sess.title || "", prompts: cached.prompts };
+  }
+
+  const sql = `SELECT m.id, m.seq, m.time_created AS at, json_extract(m.data, '$.text') AS text FROM session_message m WHERE m.session_id = '${sqlEscape(sess.id)}' AND m.type = 'user' AND COALESCE(trim(json_extract(m.data, '$.text')), '') != '' ORDER BY m.seq DESC LIMIT 200;`;
+  const r = await exec("sqlite3", ["-readonly", "-json", opencodeDbPath(), sql], { cwd: home(), timeout: 3000 }).catch(() => null);
+  if (!r || r.code !== 0) {
+    return cached ? { sessionId: sess.id, title: sess.title || "", prompts: cached.prompts } : null;
+  }
+
+  let rows = [];
+  try {
+    rows = r.stdout.trim() ? JSON.parse(r.stdout) : [];
+  } catch {
+    return cached ? { sessionId: sess.id, title: sess.title || "", prompts: cached.prompts } : null;
+  }
+
+  const prompts = [];
+  for (const row of rows) {
+    const text = String(row.text ?? "").trim();
+    if (!isUserInitiatedPromptText(text)) continue;
+    prompts.push({
+      id: row.id || `seq-${row.seq}`,
+      seq: Number(row.seq) || 0,
+      at: Number(row.at) || 0,
+      text,
+    });
+  }
+
+  ocPromptsCache.set(sess.id, { timeUpdated: sess.time_updated, prompts });
+  return { sessionId: sess.id, title: sess.title || "", prompts };
 }
 
 export async function queryOpenCodeSessionEdits(cwd, title, on, force = false) {
